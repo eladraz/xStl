@@ -208,6 +208,7 @@
     <ClCompile Include="$(XSTL_PATH)\tests\test_uniquePtr.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_exception.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_treeMap.cpp" />
+    <ClCompile Include="$(XSTL_PATH)\tests\test_utf16.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_string.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_stringStream.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_threadClasses.cpp" />

@@ -57,6 +57,8 @@ list(APPEND XSTL_LIB_FILES
 list(APPEND XSTL_LIB_FILES
 	Source/xStl/data/Alignment.cpp
 	Source/xStl/data/char.cpp
+	Source/xStl/data/codepage.cpp
+	Source/xStl/data/utf16.cpp
 	Source/xStl/data/counter.cpp
 	Source/xStl/data/datastream.cpp
 	Source/xStl/data/endian.cpp
