@@ -30,6 +30,7 @@ xstl_tests_SOURCES = test_compression.cpp \
                      test_random.cpp    \
                      test_smartptr.cpp \
                      test_array.cpp      \
+                     test_algorithm.cpp  \
                      test_hmac_md5.cpp     \
                      test_rle.cpp       \
                      test_mersenneTwister.cpp \

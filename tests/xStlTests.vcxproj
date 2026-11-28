@@ -173,6 +173,7 @@
     <ClCompile Include="$(XSTL_PATH)\tests\sampleProtocol.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_alignment.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_array.cpp" />
+    <ClCompile Include="$(XSTL_PATH)\tests\test_algorithm.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_callback.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_compression.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_counter.cpp" />
