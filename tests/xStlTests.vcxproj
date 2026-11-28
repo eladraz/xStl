@@ -189,6 +189,7 @@
     <ClCompile Include="$(XSTL_PATH)\tests\test_prf.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_random.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_rle.cpp" />
+    <ClCompile Include="$(XSTL_PATH)\tests\test_mersenneTwister.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_setArray.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_sha1.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_smartptr.cpp" />

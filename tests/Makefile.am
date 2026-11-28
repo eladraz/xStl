@@ -31,6 +31,7 @@ xstl_tests_SOURCES = test_compression.cpp \
                      test_array.cpp      \
                      test_hmac_md5.cpp     \
                      test_rle.cpp       \
+                     test_mersenneTwister.cpp \
                      test_socket.cpp    \
                      test_callback.cpp   \
                      test_hmac_sha1.cpp    \

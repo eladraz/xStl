@@ -571,6 +571,9 @@
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\enc\digest\sha1.h">
       <Filter>Header Files\enc.h\digest.h</Filter>
     </ClInclude>
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\enc\random\mersenneTwister.h">
+      <Filter>Header Files\enc.h\random.h</Filter>
+    </ClInclude>
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\enc\random\pmacRnd.h">
       <Filter>Header Files\enc.h\random.h</Filter>
     </ClInclude>

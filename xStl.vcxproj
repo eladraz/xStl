@@ -534,6 +534,7 @@
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\enc\digest\hmac.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\enc\digest\md5.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\enc\digest\sha1.h" />
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\enc\random\mersenneTwister.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\enc\random\pmacRnd.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\enc\random\prf.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\enc\random\rc4rnd.h" />
