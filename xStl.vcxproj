@@ -279,6 +279,7 @@
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\data\datastream.cpp" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\data\endian.cpp" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\data\hash.cpp" />
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\data\nstring.cpp" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\data\queueFifo.cpp" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\data\serializedObject.cpp" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\data\setArray.cpp" />
@@ -490,6 +491,7 @@
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\dualElement.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\endian.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\hash.h" />
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\nstring.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\list.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\messageQueue.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\queueFifo.h" />

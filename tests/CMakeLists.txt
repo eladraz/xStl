@@ -49,6 +49,7 @@ add_executable(xstl_tests
      test_md5.cpp
      test_operators.cpp
      test_string.cpp
+     test_nstring.cpp
      test_counter.cpp
      test_osRandom.cpp
      test_stringStream.cpp

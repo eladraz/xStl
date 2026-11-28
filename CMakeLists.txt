@@ -61,6 +61,7 @@ list(APPEND XSTL_LIB_FILES
 	Source/xStl/data/datastream.cpp
 	Source/xStl/data/endian.cpp
 	Source/xStl/data/hash.cpp
+	Source/xStl/data/nstring.cpp
 	Source/xStl/data/queueFifo.cpp
 	Source/xStl/data/serializedObject.cpp
 	Source/xStl/data/setArray.cpp
