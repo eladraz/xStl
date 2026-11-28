@@ -38,6 +38,50 @@
  */
 #include "xStl/except/exception.h"
 
+/*
+ * Copy-assign one element. Move-only element types (cUniquePtr) are
+ * supported by cArray as long as the copying members are never called.
+ *
+ * XSTL_ARRAY_COPY is used by the virtual members (copyFrom, copyRange,
+ * append(const T&), append(const cArray&)) and by what they call: insert(),
+ * which builds a temporary cArray with the pointer constructor. They are instantiated together with the class,
+ * so for a move-only T they compile and throw EXCEPTION_VIOLATION if reached
+ * at run time.
+ *
+ * XSTL_ARRAY_COPY_CT is used by changeSize(n, fill), the one copying member
+ * that no virtual member reaches. It is instantiated only when called, so for a move-only T the call is a compile-time error: the message
+ * names cArrayElementIsNotCopyAssignable<T>, an incomplete type.
+ */
+#ifdef XSTL_HAS_CXX11
+template <class T> struct cArrayElementIsNotCopyAssignable;
+
+template <class T>
+inline auto cArrayCopyAssign(T& dst, const T& src, int) -> decltype(dst = src, void())
+{
+    dst = src;
+}
+template <class T>
+inline void cArrayCopyAssign(T&, const T&, long)
+{
+    XSTL_THROW(cException, EXCEPTION_VIOLATION);
+}
+template <class T>
+inline auto cArrayCopyAssignCT(T& dst, const T& src, int) -> decltype(dst = src, void())
+{
+    dst = src;
+}
+template <class T>
+inline void cArrayCopyAssignCT(T&, const T&, long)
+{
+    (void)sizeof(cArrayElementIsNotCopyAssignable<T>); // T is not copyable
+}
+#define XSTL_ARRAY_COPY(dst, src) cArrayCopyAssign((dst), (src), 0)
+#define XSTL_ARRAY_COPY_CT(dst, src) cArrayCopyAssignCT((dst), (src), 0)
+#else
+#define XSTL_ARRAY_COPY(dst, src) ((dst) = (src))
+#define XSTL_ARRAY_COPY_CT(dst, src) ((dst) = (src))
+#endif
+
 template <class T>
 cArray<T>::cArray(uint numberOfElements /* = 0*/,
                   uint pageSize /* = 0*/)
@@ -83,7 +127,7 @@ cArray<T>::cArray(const T* staticArray,
         // Notice that operator = is used...
 		for (uint i = 0; i < length; i++)
 		{
-			m_array[i] = staticArray[i];
+			XSTL_ARRAY_COPY(m_array[i], staticArray[i]);
 		}
 	}
 }
@@ -165,7 +209,7 @@ void cArray<T>::copyFrom(const cArray<T> &other)
 
 	for (uint index = 0; index < other.m_size; index++)
 	{
-		m_array[index] = other.m_array[index];
+		XSTL_ARRAY_COPY(m_array[index], other.m_array[index]);
 	}
 }
 
@@ -405,13 +449,13 @@ void cArray<T>::append(const T& object)
     if ((m_size == m_allocatedArray) &&
         (&object >= m_array) && (&object < m_array + m_size))
     {
-        T copy(object);
+        uint where = (uint)(&object - m_array);
         growForAppend(m_size + 1);
-        m_array[m_size - 1] = copy;
+        XSTL_ARRAY_COPY(m_array[m_size - 1], m_array[where]);
         return;
     }
     growForAppend(m_size + 1);
-    m_array[m_size - 1] = object;
+    XSTL_ARRAY_COPY(m_array[m_size - 1], object);
 }
 
 #ifdef XSTL_HAS_CXX11
@@ -534,7 +578,7 @@ void cArray<T>::insert(uint index, const T* p, uint count)
     }
     for (uint i = 0; i < count; i++)
     {
-        m_array[index + i] = p[i];
+        XSTL_ARRAY_COPY(m_array[index + i], p[i]);
     }
 }
 
@@ -576,7 +620,7 @@ void cArray<T>::changeSize(uint newSize, const T& fill)
     changeSize(newSize);
     for (uint i = oldSize; i < newSize; i++)
     {
-        m_array[i] = value;
+        XSTL_ARRAY_COPY_CT(m_array[i], value);
     }
 }
 
@@ -591,7 +635,7 @@ void cArray<T>::copyRange(const cArray<T>& other,
 	/* Copy the data */
 	for (uint i = 0; i < count; i++)
 	{
-		m_array[i] = other.m_array[i + startLocation];
+		XSTL_ARRAY_COPY(m_array[i], other.m_array[i + startLocation]);
 	}
 }
 

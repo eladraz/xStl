@@ -13,6 +13,7 @@ xstl_tests_SOURCES = test_compression.cpp \
                      test_operators.cpp \
                      test_string.cpp \
                      test_nstring.cpp \
+                     test_uniquePtr.cpp \
                      test_counter.cpp  \
                      test_osRandom.cpp \
                      test_stringStream.cpp \

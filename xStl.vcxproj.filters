@@ -445,6 +445,9 @@
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\hash.h">
       <Filter>Header Files\data.h</Filter>
     </ClInclude>
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\uniquePtr.h">
+      <Filter>Header Files\data.h</Filter>
+    </ClInclude>
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\nstring.h">
       <Filter>Header Files\data.h</Filter>
     </ClInclude>

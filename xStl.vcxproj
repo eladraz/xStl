@@ -500,6 +500,7 @@
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\serializedObject.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\setArray.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\smartptr.h" />
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\uniquePtr.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\string.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\wildcardMatcher.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\directoryFormatParser.h" />

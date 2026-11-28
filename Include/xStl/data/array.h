@@ -72,6 +72,17 @@
  * memory for the array but when the size of the array is changed within the
  * page size, no memory allocation operation is called.
  *
+ * Move-only element types (cUniquePtr) are supported under C++11: append(T&&),
+ * the move constructor and growth move the elements. Members that copy
+ * elements behave differently for such a T. changeSize(n, fill), which no
+ * virtual member reaches, fails to compile when used. The virtual ones (copy
+ * constructor through copyFrom, copyRange, append(const T&),
+ * append(const cArray&)) and what they call (insert(), the (const T*, n)
+ * constructor) cannot: a virtual member is instantiated
+ * together with the class (its vtable needs it), so rejecting them at compile
+ * time would reject every cArray of a move-only type. They compile and throw
+ * cException(EXCEPTION_VIOLATION) when reached.
+ *
  * PS: cArray can be used for many calls to changeSize()
  * only if you configure the page_size variable correctly.
  *
