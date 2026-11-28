@@ -67,6 +67,7 @@ add_executable(xstl_tests
      test_random.cpp
      test_smartptr.cpp
      test_array.cpp
+     test_algorithm.cpp
      test_hmac_md5.cpp
      test_rle.cpp
      test_mersenneTwister.cpp
