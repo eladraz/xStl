@@ -439,6 +439,12 @@
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\dualElement.h">
       <Filter>Header Files\data.h</Filter>
     </ClInclude>
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\treeMap.h">
+      <Filter>Header Files\data.h</Filter>
+    </ClInclude>
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\treeSet.h">
+      <Filter>Header Files\data.h</Filter>
+    </ClInclude>
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\endian.h">
       <Filter>Header Files\data.h</Filter>
     </ClInclude>
