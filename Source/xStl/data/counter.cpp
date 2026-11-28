@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -44,7 +44,8 @@
 
 cCounter::cCounter(counter_t initValue) :
     m_value(initValue)
-    #if (!(defined(XSTL_NTDDK) || defined(XSTL_WINDOWS) || defined(XSTL_CE)))
+    #if (!(defined(XSTL_NTDDK) || defined(XSTL_WINDOWS) || defined(XSTL_CE) || \
+           defined(XSTL_COUNTER_ATOMIC)))
         ,m_lock()
     #endif
 {
@@ -52,12 +53,19 @@ cCounter::cCounter(counter_t initValue) :
 
 counter_t cCounter::getValue() const
 {
-    return m_value;
+    #ifdef XSTL_COUNTER_ATOMIC
+        return __atomic_load_n(&m_value, __ATOMIC_ACQUIRE);
+    #else
+        return m_value;
+    #endif
 }
 
 counter_t cCounter::increase()
 {
-    #if (!(defined(XSTL_NTDDK) || defined(XSTL_WINDOWS) || defined(XSTL_CE)))
+    #ifdef XSTL_COUNTER_ATOMIC
+        // A new reference needs no ordering: the caller already owns one
+        return __atomic_add_fetch(&m_value, 1, __ATOMIC_RELAXED);
+    #elif (!(defined(XSTL_NTDDK) || defined(XSTL_WINDOWS) || defined(XSTL_CE)))
         cLock lock(m_lock);
         m_value++;
         return m_value;
@@ -68,7 +76,11 @@ counter_t cCounter::increase()
 
 counter_t cCounter::decrease()
 {
-    #if (!(defined(XSTL_NTDDK) || defined(XSTL_WINDOWS) || defined(XSTL_CE)))
+    #ifdef XSTL_COUNTER_ATOMIC
+        // acq_rel: the thread which reaches zero sees every write the other
+        // owners made before they released their references
+        return __atomic_sub_fetch(&m_value, 1, __ATOMIC_ACQ_REL);
+    #elif (!(defined(XSTL_NTDDK) || defined(XSTL_WINDOWS) || defined(XSTL_CE)))
         cLock lock(m_lock);
         m_value--;
         return m_value;
@@ -79,7 +91,9 @@ counter_t cCounter::decrease()
 
 void cCounter::setValue(const counter_t& newValue)
 {
-    #if (!(defined(XSTL_NTDDK) || defined(XSTL_WINDOWS) || defined(XSTL_CE)))
+    #ifdef XSTL_COUNTER_ATOMIC
+        __atomic_store_n(&m_value, newValue, __ATOMIC_RELEASE);
+    #elif (!(defined(XSTL_NTDDK) || defined(XSTL_WINDOWS) || defined(XSTL_CE)))
         cLock lock(m_lock);
         m_value = newValue;
     #else
