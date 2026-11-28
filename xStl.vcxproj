@@ -275,6 +275,8 @@
     </ClCompile>
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\data\Alignment.cpp" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\data\char.cpp" />
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\data\codepage.cpp" />
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\data\utf16.cpp" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\data\counter.cpp" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\data\datastream.cpp" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\data\endian.cpp" />
@@ -491,6 +493,8 @@
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\datastream.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\dualElement.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\treeMap.h" />
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\codepage.h" />
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\utf16.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\treeSet.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\endian.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\hash.h" />
