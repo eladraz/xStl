@@ -118,6 +118,25 @@ T t_abs(const T& a)
 }
 
 /**
+ * @brief Absolute value of the signed integer types.
+ *
+ * Same result as the template for every value except the minimum, where
+ * -a overflows (undefined behaviour); the minimum maps to itself (wraps).
+ */
+inline int t_abs(const int& a)
+{
+    return (a < 0) ? (int)(0u - (unsigned int)a) : a;
+}
+inline long t_abs(const long& a)
+{
+    return (a < 0) ? (long)(0ul - (unsigned long)a) : a;
+}
+inline long long t_abs(const long long& a)
+{
+    return (a < 0) ? (long long)(0ull - (unsigned long long)a) : a;
+}
+
+/**
  * @brief Scan a range for an element and return an iterator to it.
  *
  * The scan range is from @a begin to @a end, not including @a end. The function
