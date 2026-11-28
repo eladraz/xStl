@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -51,6 +51,16 @@
  *
  * @author Elad Raz
  */
+
+/*
+ * C++11 detection. Move semantics and other C++11 features are used only when
+ * this macro is defined, the code stays valid C++98.
+ */
+#ifndef XSTL_HAS_CXX11
+    #if (__cplusplus >= 201103L) || (defined(_MSC_VER) && (_MSC_VER >= 1900))
+        #define XSTL_HAS_CXX11
+    #endif
+#endif
 
 /*
  * Fix the different compilers and environment _DEBUG preprocessor

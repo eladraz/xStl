@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -97,6 +97,36 @@ cArray<T>::cArray(const cArray<T>& other)
 	// Create a new empty array at a default size and set the data
 	copyFrom(other);
 }
+
+#ifdef XSTL_HAS_CXX11
+template <class T>
+cArray<T>::cArray(cArray<T>&& other) noexcept
+{
+    initArray(other.m_pageSize);
+    m_array          = other.m_array;
+    m_size           = other.m_size;
+    m_allocatedArray = other.m_allocatedArray;
+    other.m_array          = NULL;
+    other.m_size           = 0;
+    other.m_allocatedArray = 0;
+}
+
+template <class T>
+cArray<T>& cArray<T>::operator = (cArray<T>&& other) noexcept
+{
+    if (this != &other)
+    {
+        freeArray();
+        m_array          = other.m_array;
+        m_size           = other.m_size;
+        m_allocatedArray = other.m_allocatedArray;
+        other.m_array          = NULL;
+        other.m_size           = 0;
+        other.m_allocatedArray = 0;
+    }
+    return *this;
+}
+#endif
 
 template <class T>
 uint cArray<T>::pageRound(uint bytes) const
@@ -269,45 +299,48 @@ void cArray<T>::changeSize(uint newSize,
 	{
 		if (preserveMemory)
 		{
-			uint index     = 0;
-			uint new_alloc = pageRound(newSize);
-			T *buffer;
+			if (newSize > m_allocatedArray)
+			{
+				/*
+				 * Growing past the allocation: grow geometrically (as append
+				 * does), so a loop of changeSize(size + 1) is amortised O(1).
+				 * The new tail holds fresh default-constructed elements.
+				 */
+				uint newAlloc = pageRound(newSize);
+				newAlloc = t_max(newAlloc, 2 * m_allocatedArray);
+				if (m_allocatedArray != 0)
+				{
+					// (the first allocation stays exact: changeSize(n) on an
+					// empty array constructs exactly n elements, as before)
+					newAlloc = t_max(newAlloc, (uint)4);
+				}
+				reallocateBuffer(newAlloc);
+				m_size = newSize;
+				return;
+			}
 
-			/*
-			 * Create a new buffer and copy the data to it, if needed: always
-			 * when growing past the allocated buffer, and when shrinking by at
-			 * least a page. (The allocated size isn't always a multiple of the
-			 * current page size, e.g. after setPageSize(), so growing by less
-			 * than a page may still need a new buffer.)
-			 */
-			if ((new_alloc > m_allocatedArray) ||
+			uint new_alloc = pageRound(newSize);
+			if ((m_pageSize > 0) && (new_alloc < m_allocatedArray) &&
 			    ((m_allocatedArray - new_alloc) >= m_pageSize))
 			{
-				/* Need to realloc the buffer */
-				buffer = new T[new_alloc];
-                if (buffer == NULL)
-                {
-                        XSTL_THROW(cException, EXCEPTION_OUT_OF_MEM);
-                }
-
-				if (m_array != NULL)
-				{
-					for (index = 0; index < t_min(newSize, m_size); index++)
-					{
-						buffer[index] = m_array[index];
-					}
-					delete [] m_array;
-				}
-
-				/* Assign the new array */
-				m_array = buffer;
-				m_size  = newSize;
-				m_allocatedArray = new_alloc;
-			} else
-			{
-				/* Just increase the space needed */
+				/* Shrinking by at least a page: give the memory back */
 				m_size = newSize;
+				reallocateBuffer(new_alloc);
+				return;
 			}
+
+			/*
+			 * Within the allocation: no reallocation. Elements past the logical
+			 * size are reset to T(), so a shrink releases what they held and a
+			 * regrow shows the same fresh elements a new buffer used to give.
+			 */
+			uint from = t_min(newSize, m_size);
+			uint to   = t_max(newSize, m_size);
+			for (uint index = from; index < to; index++)
+			{
+				m_array[index] = T();
+			}
+			m_size = newSize;
 		} else
 		{
 			/* Free the list and create a new one */
@@ -333,30 +366,218 @@ T* cArray<T>::getBuffer() const
 }
 
 template <class T>
+void cArray<T>::reallocateBuffer(uint newAlloc)
+{
+    T* buffer = new T[newAlloc];
+    if (buffer == NULL)
+    {
+        XSTL_THROW(cException, EXCEPTION_OUT_OF_MEM);
+    }
+    if (m_array != NULL)
+    {
+        for (uint index = 0; index < m_size; index++)
+        {
+            buffer[index] = XSTL_MOVE_OR_COPY(m_array[index]);
+        }
+        delete [] m_array;
+    }
+    m_array = buffer;
+    m_allocatedArray = newAlloc;
+}
+
+template <class T>
+void cArray<T>::growForAppend(uint newSize)
+{
+    if (newSize > m_allocatedArray)
+    {
+        uint newAlloc = pageRound(newSize);
+        newAlloc = t_max(newAlloc, 2 * m_allocatedArray);
+        newAlloc = t_max(newAlloc, (uint)4);
+        reallocateBuffer(newAlloc);
+    }
+    m_size = newSize;
+}
+
+template <class T>
 void cArray<T>::append(const T& object)
 {
-	// First we will increase the array by one.
-	changeSize(m_size + 1);
-
-	// Now we will copy the element to end of the array
-	m_array[m_size - 1] = object;
+    // 'object' may live inside this array: copy it before reallocating
+    if ((m_size == m_allocatedArray) &&
+        (&object >= m_array) && (&object < m_array + m_size))
+    {
+        T copy(object);
+        growForAppend(m_size + 1);
+        m_array[m_size - 1] = copy;
+        return;
+    }
+    growForAppend(m_size + 1);
+    m_array[m_size - 1] = object;
 }
+
+#ifdef XSTL_HAS_CXX11
+template <class T>
+void cArray<T>::append(T&& object)
+{
+    if ((m_size == m_allocatedArray) &&
+        (&object >= m_array) && (&object < m_array + m_size))
+    {
+        T copy(t_move(object));
+        growForAppend(m_size + 1);
+        m_array[m_size - 1] = t_move(copy);
+        return;
+    }
+    growForAppend(m_size + 1);
+    m_array[m_size - 1] = t_move(object);
+}
+#endif
 
 template <class T>
 void cArray<T>::append(const cArray<T>& array)
 {
-	// Save the rest of the bytes left.
-	uint org_size = this->m_size;
-	uint add_size = array.m_size;
+    uint add_size = array.m_size;
+    if (add_size == 0)
+    {
+        return;
+    }
+    // Appending an array to itself: the source moves when reallocated
+    insert(m_size, array.m_array, add_size);
+}
 
-	// Change the size to the size of both arrays.
-	changeSize(m_size + array.m_size);
+template <class T>
+bool cArray<T>::isEmpty() const
+{
+    return m_size == 0;
+}
 
-	// Copy the rest of the data
-	for (uint i = 0; i < add_size; i++)
-	{
-		m_array[i + org_size] = array.m_array[i];
-	}
+template <class T>
+T& cArray<T>::getFirst()
+{
+    return (*this)[0];
+}
+
+template <class T>
+const T& cArray<T>::getFirst() const
+{
+    return (*this)[0];
+}
+
+template <class T>
+T& cArray<T>::getLast()
+{
+    if (m_size == 0)
+    {
+        XSTL_THROW(cException, EXCEPTION_OUT_OF_RANGE);
+    }
+    return m_array[m_size - 1];
+}
+
+template <class T>
+const T& cArray<T>::getLast() const
+{
+    if (m_size == 0)
+    {
+        XSTL_THROW(cException, EXCEPTION_OUT_OF_RANGE);
+    }
+    return m_array[m_size - 1];
+}
+
+template <class T>
+void cArray<T>::removeLast()
+{
+    if (m_size == 0)
+    {
+        XSTL_THROW(cException, EXCEPTION_OUT_OF_RANGE);
+    }
+    m_size--;
+}
+
+template <class T>
+void cArray<T>::insert(uint index, const T& object)
+{
+    insert(index, &object, 1);
+}
+
+template <class T>
+void cArray<T>::insert(uint index, const T* p, uint count)
+{
+    if (index > m_size)
+    {
+        XSTL_THROW(cException, EXCEPTION_OUT_OF_RANGE);
+    }
+    if (count == 0)
+    {
+        return;
+    }
+
+    uint oldSize = m_size;
+    uint newSize = oldSize + count;
+    if (newSize < oldSize)
+    {
+        XSTL_THROW(cException, EXCEPTION_OUT_OF_RANGE);
+    }
+
+    // The source points into this array: a reallocation or the shifting below
+    // would overwrite it. Work on a private copy.
+    if ((m_array != NULL) && (p >= m_array) && (p < m_array + m_size))
+    {
+        cArray<T> temp(p, count);
+        insert(index, temp.m_array, count);
+        return;
+    }
+
+    growForAppend(newSize);
+
+    // Open the gap, back to front
+    for (uint i = oldSize; i > index; i--)
+    {
+        m_array[i - 1 + count] = XSTL_MOVE_OR_COPY(m_array[i - 1]);
+    }
+    for (uint i = 0; i < count; i++)
+    {
+        m_array[index + i] = p[i];
+    }
+}
+
+template <class T>
+void cArray<T>::remove(uint index, uint count /* = 1 */)
+{
+    if ((index > m_size) || (count > m_size - index))
+    {
+        XSTL_THROW(cException, EXCEPTION_OUT_OF_RANGE);
+    }
+    for (uint i = index + count; i < m_size; i++)
+    {
+        m_array[i - count] = XSTL_MOVE_OR_COPY(m_array[i]);
+    }
+    m_size -= count;
+}
+
+template <class T>
+void cArray<T>::reserve(uint capacity)
+{
+    if (capacity > m_allocatedArray)
+    {
+        reallocateBuffer(capacity);
+    }
+}
+
+template <class T>
+uint cArray<T>::getCapacity() const
+{
+    return m_allocatedArray;
+}
+
+template <class T>
+void cArray<T>::changeSize(uint newSize, const T& fill)
+{
+    // 'fill' may live inside this array
+    T value(fill);
+    uint oldSize = m_size;
+    changeSize(newSize);
+    for (uint i = oldSize; i < newSize; i++)
+    {
+        m_array[i] = value;
+    }
 }
 
 template <class T>

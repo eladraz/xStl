@@ -3,6 +3,11 @@ project (xStl)
 set (xStl_VERSION_MAJOR 1)
 set (xStl_VERSION_MINOR 0)
 
+# xStl requires C++11 at minimum (move semantics), unless the user chose a standard
+if(NOT CMAKE_CXX_STANDARD)
+	set(CMAKE_CXX_STANDARD 11)
+endif()
+
 if(MSVC)
 	set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} /W3")
 	set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /W3")

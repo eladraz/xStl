@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -156,6 +156,14 @@ public:
      */
     cSArray(const cSArray<T> & other);
 
+#ifdef XSTL_HAS_CXX11
+    cSArray(cSArray<T>&& other) noexcept;
+#endif
+
+    // Keep the cArray overloads (e.g. changeSize with a fill value) visible
+    using cArray<T>::changeSize;
+    using cArray<T>::append;
+
     /**
      * @brief Improve the changing memory by copying the members using memcpy
      *
@@ -185,6 +193,10 @@ public:
      */
     virtual void append(const cArray<T> & array);
 
+#ifdef XSTL_HAS_CXX11
+    virtual void append(T&& object);
+#endif
+
 
     /**
      * @brief Copy range from the array using memcpy.
@@ -210,6 +222,10 @@ public:
      * @return A reference to this array.
      */
     cSArray<T>& operator = (const cSArray<T>& other);
+
+#ifdef XSTL_HAS_CXX11
+    cSArray<T>& operator = (cSArray<T>&& other) noexcept;
+#endif
 
     /**
      * @brief Return a new array which contains this array followed by another
@@ -294,6 +310,8 @@ public:
     virtual void serialize(basicOutput& outputStream) const;
 
 protected:
+    virtual void reallocateBuffer(uint newAlloc);
+
     /**
      * @brief Copy from other cArray class.
      *

@@ -475,6 +475,7 @@
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\remoteAddress.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\types.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\utils\algorithm.h" />
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\utils\move.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\utils\arguments.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\utils\callbacker.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\utils\dumpMemory.h" />
