@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -46,6 +46,20 @@
 
 #include "xStl/types.h"
 #include "xStl/os/xstlLockable.h"
+
+/*
+ * Lock-free counting. With GCC (4.7 or later) or Clang, in any language
+ * standard, the counter uses the __atomic builtins (relaxed increment, acq_rel
+ * decrement) instead of a per counter mutex. The choice depends only on the
+ * compiler, never on -std, so the layout of cCounter (which user code
+ * allocates inline) is the same in every translation unit. Windows keeps the
+ * Interlocked functions, other compilers keep the mutex.
+ */
+#if ((defined(__clang__) || \
+      (defined(__GNUC__) && ((__GNUC__ > 4) || (__GNUC__ == 4 && __GNUC_MINOR__ >= 7)))) && \
+     (!(defined(XSTL_NTDDK) || defined(XSTL_WINDOWS) || defined(XSTL_CE))))
+    #define XSTL_COUNTER_ATOMIC
+#endif
 
 
 /*
@@ -116,7 +130,8 @@ private:
     volatile counter_t m_value;
 
     // Windows NT kernel-mode and user mode contain built-in functions
-    #if (!(defined(XSTL_NTDDK) || defined(XSTL_WINDOWS) || defined(XSTL_CE)))
+    #if (!(defined(XSTL_NTDDK) || defined(XSTL_WINDOWS) || defined(XSTL_CE) || \
+           defined(XSTL_COUNTER_ATOMIC)))
         /**
          * @brief The lock for the counter
          */

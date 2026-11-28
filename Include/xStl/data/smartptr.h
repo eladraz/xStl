@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -75,6 +75,11 @@ enum DestructionMethod
 #endif
 
 
+/*
+ * Forward declaration for the tests.
+ */
+class cTestSmartPtr;
+
 /**
  * @brief A global implementation for all smart pointers and auto-pointers.
  *
@@ -84,7 +89,12 @@ enum DestructionMethod
  * the destruction method is saved as the previous setting. So far this
  * method will be private until CR results.
  *
- * This class is multi-threaded and multi-processor enabled.
+ * This class is multi-threaded and multi-processor enabled. With
+ * GCC (4.7 or later) or Clang the reference counting is lock-free; otherwise the global
+ * lockable (cSmartPtrLockable) serializes the counting. As with any
+ * reference-counted pointer, different smart-pointer objects which share an
+ * object can be copied and destroyed from different threads, but a single
+ * smart-pointer object must not be modified while another thread uses it.
  *
  * @tparam T The type of the object the pointer holds.
  */
@@ -119,6 +129,26 @@ public:
      *    incremented.
      */
     cSmartPtr(const cSmartPtr<T>& other);
+
+#ifdef XSTL_HAS_CXX11
+    /**
+     * @brief Move-constructor. Steal the object and the reference of other
+     *    without touching the counter.
+     *
+     * @param other The smart-pointer to move from. It is left empty (a NULL
+     *    object, no counter, the default destruction method) and valid.
+     */
+    cSmartPtr(cSmartPtr<T>&& other) noexcept;
+
+    /**
+     * @brief Move operator. Dereference the current object and steal the
+     *    reference of other. Moving an object into itself changes nothing.
+     *
+     * @param other The smart-pointer to move from. It is left empty and valid.
+     * @return A reference to this smart-pointer.
+     */
+    cSmartPtr<T>& operator=(cSmartPtr<T>&& other) noexcept;
+#endif
 
     /**
      * @brief Destructor. Dereference the pointer and delete it when the count
@@ -240,7 +270,8 @@ public:
      *    know how many objects reference it.
      *
      * @return The counter object for this class.
-     * @throws cException if the object is NULL.
+     * @throws cException if the object is NULL (an empty smart-pointer owns
+     *    no counter).
      */
     const cCounter& getCounter() const;
 
@@ -251,6 +282,23 @@ private:
      * @note The deleted method is the same as the old object!!
      */
     cSmartPtr<T>& operator=(T* other);
+
+    /**
+     * @brief Share the reference of other (this must hold no reference).
+     */
+    void attach(const cSmartPtr<T>& other);
+
+    /**
+     * @brief Take the object, counter and destruction method of source
+     *    without touching the count (this must hold no reference). The source
+     *    is left empty.
+     */
+    void rawMove(cSmartPtr<T>& source);
+
+    /**
+     * @brief Destroy an object according to a destruction method.
+     */
+    static void destroyObject(T* object, DestructionMethod destructionType);
 
     // Release
 
@@ -270,11 +318,16 @@ private:
     bool decreaseAndTest();
 
     /**
-     * @brief Reference counter object
+     * @brief The object and its reference counter. The counter is NULL
+     *    exactly when the object is NULL (no counter is allocated for an empty
+     *    smart-pointer).
      */
     T*                m_object;
     cCounter*         m_referenceCounter;
     DestructionMethod m_destructionType;
+
+    // Everybody needs some friends.
+    friend class cTestSmartPtr;
 };
 
 
