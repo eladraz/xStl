@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -83,6 +83,8 @@
  * float, int, char *.
  * cString, cBuffer is also implemented in the array.h, string.h files.
  *
+ * @note keys() is bucket-major (cell order, then insertion order inside a
+ *    cell); for a grown table it depends on the current number of cells.
  * @note IndexType must have a complete implementation of operator ==. FieldType
  *    must have a hash function.
  * @todo Add copy-on-write feature.
@@ -97,7 +99,10 @@ public:
     /**
      * @brief The default arrangement of the hash array.
      *
-     * @details The number of cells that point to the link list.
+     * @details The number of cells that point to the link list. When an
+     *    append makes the number of elements exceed the number of cells, the
+     *    number of cells is doubled and the elements are relinked (not
+     *    copied) into the new cells.
      */
     enum {
         /**
@@ -109,8 +114,8 @@ public:
     /**
      * @brief Constructor. Init the hash to be constructed with
      *
-     * @param vectorSize The number of cells of the hash vector. Each cell
-     *    points to a link-list of the elements which are mapped to it.
+     * @param vectorSize The initial number of cells of the hash vector. Each
+     *    cell points to a link-list of the elements which are mapped to it.
      */
     explicit cHash(uint vectorSize = DefaultHashSearch);
 
@@ -156,6 +161,11 @@ public:
     /**
      * @brief Return a list of key values.
      *
+     * @details The order is bucket-major: the cells in index order, and inside
+     *    a cell the elements in insertion order. After the hash has grown the
+     *    order depends on the current number of cells (the initial size
+     *    doubled k times, k >= 0), so it must not be relied on for output.
+     *
      * @param ret Will be filled with the keys
      */
     void keys(cList<IndexType>& ret) const;
@@ -174,6 +184,38 @@ public:
      * @return True if there is a key in the hash.
      */
     bool hasKey(const IndexType &index) const;
+
+    /**
+     * @brief Find the value of a key with a single lookup.
+     *
+     * @param index The index to be queried
+     * @return A pointer to the stored value, or NULL when the key is missing.
+     *    The pointer is valid until the key is removed or the hash is
+     *    destroyed or assigned (appending does not invalidate it).
+     */
+    FieldType* lookup(const IndexType& index);
+
+    /**
+     * @brief Const version of lookup().
+     *
+     * @param index The index to be queried
+     * @return A pointer to the stored value, or NULL when the key is missing.
+     */
+    const FieldType* lookup(const IndexType& index) const;
+
+    /**
+     * @brief Return the number of elements in the hash.
+     *
+     * @return The number of elements in the hash.
+     */
+    uint getSize() const;
+
+    /**
+     * @brief Return true if the hash has no elements.
+     *
+     * @return True if the hash has no elements.
+     */
+    bool isEmpty() const;
 
     // Operators
 
@@ -219,6 +261,18 @@ public:
 
 private:
     /**
+     * @brief The element for a single hash-table.
+     *
+     * @details Translates index to field object
+     */
+    typedef cDualElement<IndexType,FieldType> ElementType;
+
+    /**
+     * @brief The link-list which is stored by each node
+     */
+    typedef cList<ElementType> ListType;
+
+    /**
      * @brief Internal function. Construct the m_hash object.
      */
     void initHash(uint vectorSize);
@@ -232,16 +286,18 @@ private:
     void freeHash();
 
     /**
-     * @brief The element for a single hash-table.
+     * @brief Internal function. Find the element of a key.
      *
-     * @details Translates index to field object
+     * @param index The key to find.
+     * @return The element or NULL.
      */
-    typedef cDualElement<IndexType,FieldType> ElementType;
+    ElementType* findElement(const IndexType& index) const;
 
     /**
-     * @brief The link-list which is stored by each node
+     * @brief Internal function. Double the number of cells and relink every
+     *    node of the old cells into the new ones.
      */
-    typedef cList<ElementType> ListType;
+    void grow();
 
     /**
      * @brief The hash table data-struct.
@@ -249,9 +305,14 @@ private:
     cArray<ListType>* m_hash;
 
     /**
-     * @brief The old vector-size
+     * @brief The initial vector-size (used by removeAll())
      */
     uint m_vectorSize;
+
+    /**
+     * @brief The number of elements in the hash
+     */
+    uint m_count;
 };
 
 /**

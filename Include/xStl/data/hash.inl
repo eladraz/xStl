@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -43,8 +43,9 @@
 
 template <class IndexType, class FieldType>
 cHash<IndexType, FieldType>::cHash(uint vectorSize /* = DefaultHashSearch*/) :
-	m_hash(NULL),
-    m_vectorSize(vectorSize)
+    m_hash(NULL),
+    m_vectorSize(vectorSize),
+    m_count(0)
 {
     initHash(vectorSize);
 }
@@ -54,16 +55,19 @@ void cHash<IndexType, FieldType>::initHash(uint vectorSize)
 {
     ASSERT(m_hash == NULL);
 
-	// Create an array of empty lists
-	m_hash = new cArray<ListType>(vectorSize);
+    // Create an array of empty lists
+    m_hash = new cArray<ListType>(vectorSize);
+    m_count = 0;
 }
 
 template <class IndexType, class FieldType>
 cHash<IndexType, FieldType>::cHash(const cHash<IndexType, FieldType>& other) :
-    m_hash(NULL)
+    m_hash(NULL),
+    m_vectorSize(0),
+    m_count(0)
 {
-	// Call operator
-	*this = other;
+    // Call operator
+    *this = other;
 }
 
 template <class IndexType, class FieldType>
@@ -76,83 +80,125 @@ template <class IndexType, class FieldType>
 void cHash<IndexType, FieldType>::freeHash()
 {
     ASSERT(m_hash != NULL);
-	delete m_hash;
+    delete m_hash;
     m_hash = NULL;
 }
 
 template <class IndexType, class FieldType>
+typename cHash<IndexType, FieldType>::ElementType*
+    cHash<IndexType, FieldType>::findElement(const IndexType& index) const
+{
+    // Compute the position of the element in the array and scan its list
+    ListType& cell = (*m_hash)[cHashFunction(index, m_hash->getSize())];
+    for (typename ListType::iterator i = cell.begin(); i != cell.end(); i++)
+    {
+        if ((*i).m_a == index)
+        {
+            return &(*i);
+        }
+    }
+    return NULL;
+}
+
+template <class IndexType, class FieldType>
 void cHash<IndexType, FieldType>::append(const IndexType& index,
-                                           const FieldType& data)
+                                         const FieldType& data)
 {
     // Test that the object is unique
-    CHECK(!hasKey(index));
+    CHECK(findElement(index) == NULL);
 
-	// Compute the position of the element in the array
-	uint arrayPosition = cHashFunction(index, m_hash->getSize());
+    // Add the element in the end of the list of its cell.
+    (*m_hash)[cHashFunction(index, m_hash->getSize())].append(
+        ElementType(index, data));
+    m_count++;
 
-	// Object doesn't found
-	// Add the element in the end of the list.
-	(*m_hash)[arrayPosition].append(
-	    cDualElement<IndexType, FieldType>(index, data));
+    // Keep the load factor at most 1
+    if (m_count > m_hash->getSize())
+    {
+        grow();
+    }
+}
+
+template <class IndexType, class FieldType>
+void cHash<IndexType, FieldType>::grow()
+{
+    uint oldSize = m_hash->getSize();
+    uint newSize = oldSize * 2;
+    if (newSize <= oldSize)
+    {
+        // Empty (or overflowing) vector, nothing sensible to do
+        return;
+    }
+
+    cArray<ListType>* newHash = new cArray<ListType>(newSize);
+    for (uint i = 0; i < oldSize; i++)
+    {
+        ListType& cell = (*m_hash)[i];
+        // Relink the nodes, in order, no copy of keys or values
+        while (!cell.isEmpty())
+        {
+            typename ListType::ListNode* node = cell.detachFirst();
+            (*newHash)[cHashFunction(node->information->m_a, newSize)]
+                .linkLast(node);
+        }
+    }
+
+    delete m_hash;
+    m_hash = newHash;
 }
 
 template <class IndexType, class FieldType>
 bool cHash<IndexType, FieldType>::hasKey(const IndexType& index) const
 {
-	// Compute the position of the element in the array
-	uint arrayPosition = cHashFunction(index, m_hash->getSize());
+    return findElement(index) != NULL;
+}
 
-	// Start searching in the current link_list
-	// Receive the beginning iterator of the list and scan it until the end
-	typename cList<ElementType>::iterator i = (*m_hash)[arrayPosition].begin();
-	for (;i != (*m_hash)[arrayPosition].end(); i++)
-	{
-			 if ((*i).m_a == index)
-			 {
-				 // We found our element, exit the searching
-				 break;
-			 }
-	}
+template <class IndexType, class FieldType>
+FieldType* cHash<IndexType, FieldType>::lookup(const IndexType& index)
+{
+    ElementType* element = findElement(index);
+    return (element == NULL) ? NULL : &element->m_b;
+}
 
-	// Test whether we reach the end of the list
-	// e.g. we couldn't find the index in any place
-	// of the list.
-	if (i == (*m_hash)[arrayPosition].end())
-	{
-		return false;
-	}
+template <class IndexType, class FieldType>
+const FieldType* cHash<IndexType, FieldType>::lookup(
+    const IndexType& index) const
+{
+    const ElementType* element = findElement(index);
+    return (element == NULL) ? NULL : &element->m_b;
+}
 
-	return true;
+template <class IndexType, class FieldType>
+uint cHash<IndexType, FieldType>::getSize() const
+{
+    return m_count;
+}
+
+template <class IndexType, class FieldType>
+bool cHash<IndexType, FieldType>::isEmpty() const
+{
+    return m_count == 0;
 }
 
 template <class IndexType, class FieldType>
 void cHash<IndexType, FieldType>::remove(const IndexType &index)
 {
-	// Compute the position of the element in the array
-	uint arrayPosition = cHashFunction(index, m_hash->getSize());
+    // Compute the position of the element in the array and scan its list
+    ListType& cell = (*m_hash)[cHashFunction(index, m_hash->getSize())];
+    typename ListType::iterator i = cell.begin();
+    for (; i != cell.end(); i++)
+    {
+        if ((*i).m_a == index)
+        {
+            // Remove i from the list
+            cell.remove(i);
+            m_count--;
+            return;
+        }
+    }
 
-	// Start searching in the current link_list
-	// Receive the beginning iterator of the list and scan it until the end
-	typename cList<ElementType>::iterator i = (*m_hash)[arrayPosition].begin();
-	for (; i != (*m_hash)[arrayPosition].end(); i++)
-	{
-			 if ((*i).m_a == index)
-			 {
-				 // We found our element, exit the searching
-				 break;
-			 }
-	}
-
-	// Test whether we reach the end of the list
-	// e.g. we couldn't find the index in any place
-	// of the list.
-	if (i == (*m_hash)[arrayPosition].end())
-	{
-		XSTL_THROW(cException, EXCEPTION_OUT_OF_RANGE);
-	}
-
-	/* Remove i from the list */
-	(*m_hash)[arrayPosition].remove(i);
+    // The index couldn't be found in the list
+    XSTL_THROW(cException, EXCEPTION_OUT_OF_RANGE);
 }
 
 template <class IndexType, class FieldType>
@@ -165,40 +211,41 @@ void cHash<IndexType, FieldType>::removeAll()
 template <class IndexType, class FieldType>
 void cHash<IndexType, FieldType>::keys(cList<IndexType>& ret) const
 {
-	for (uint i = 0; i < m_hash->getSize(); i++)
-	{
-		for (typename cList<ElementType>::iterator j = (*m_hash)[i].begin();
-		     j != (*m_hash)[i].end(); j++)
-		{
-			ret.append((*j).m_a);
-		}
-	}
+    for (uint i = 0; i < m_hash->getSize(); i++)
+    {
+        for (typename cList<ElementType>::iterator j = (*m_hash)[i].begin();
+             j != (*m_hash)[i].end(); j++)
+        {
+            ret.append((*j).m_a);
+        }
+    }
 }
 
 template <class IndexType, class FieldType>
 cList<IndexType> cHash<IndexType, FieldType>::keys() const
 {
-	cList<IndexType> ret;
-	keys(ret);
-	return ret;
+    cList<IndexType> ret;
+    keys(ret);
+    return ret;
 }
 
 template <class IndexType, class FieldType>
 const cHash<IndexType, FieldType> & cHash<IndexType, FieldType>::operator =
     (const cHash<IndexType, FieldType> &other)
 {
-	if (this != &other)
-	{
-		/* Copy the global array */
-		if (this->m_hash != NULL)
-		{
-			freeHash();
-		}
-		this->m_hash = new cArray<ListType>(*other.m_hash);
-        m_vectorSize = this->m_hash->getSize();
-	}
+    if (this != &other)
+    {
+        /* Copy the global array */
+        if (this->m_hash != NULL)
+        {
+            freeHash();
+        }
+        this->m_hash = new cArray<ListType>(*other.m_hash);
+        m_vectorSize = other.m_vectorSize;
+        m_count = other.m_count;
+    }
 
-	return *this;
+    return *this;
 }
 
 template <class IndexType, class FieldType>
@@ -214,29 +261,10 @@ template <class IndexType, class FieldType>
 const FieldType & cHash<IndexType, FieldType>::operator [] (
     const IndexType &index) const
 {
-    // Compute the position of the element in the array
-    uint arrayPosition = cHashFunction(index, m_hash->getSize());
-
-    // Start searching in the current link_list
-    // Receive the beginning iterator of the list and scan it until the end
-    typename cList<ElementType>::iterator i = (*m_hash)[arrayPosition].begin();
-    for (; i != (*m_hash)[arrayPosition].end(); i++)
-    {
-        if ((*i).m_a == index)
-        {
-            // We found our element, exit the searching
-            break;
-        }
-    }
-
-    // Test whether we reach the end of the list
-    // e.g. we couldn't find the index in any place
-    // of the list.
-    if (i == (*m_hash)[arrayPosition].end())
+    const ElementType* element = findElement(index);
+    if (element == NULL)
     {
         XSTL_THROW(cException, EXCEPTION_OUT_OF_RANGE);
     }
-
-    // Return the reference in the list
-    return (*i).m_b;
+    return element->m_b;
 }

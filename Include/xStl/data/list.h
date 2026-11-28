@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -75,6 +75,9 @@
     #define cListT cList<T>::
 #endif
 
+template <class IndexType, class FieldType>
+class cHash;
+
 /**
  * @brief The declaration of the stl "list" class which includes implementation
  *    of
@@ -95,6 +98,10 @@
 template <class T>
 class cList
 {
+    // cHash relinks list nodes between its buckets without copying them
+    template <class IndexType, class FieldType>
+    friend class cHash;
+
 public:
     // Forward declaration of the iterator class.
     class iterator;
@@ -583,6 +590,23 @@ private:
      *    pointers.
      */
     void initList();
+
+    /**
+     * @brief Unlink the first element and hand its node over to the caller.
+     *
+     * @details The node is not destroyed and the element is not copied. The
+     *    list must not be empty. Used by cHash to move nodes between buckets.
+     *
+     * @return The detached node. Give it to linkLast() of a list.
+     */
+    ListNode* detachFirst();
+
+    /**
+     * @brief Append a node which was detached from a list (see detachFirst()).
+     *
+     * @param node The node to link at the end of this list. The list owns it.
+     */
+    void linkLast(ListNode* node);
 
     // Members
 
