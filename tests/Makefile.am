@@ -14,6 +14,7 @@ xstl_tests_SOURCES = test_compression.cpp \
                      test_string.cpp \
                      test_nstring.cpp \
                      test_uniquePtr.cpp \
+                     test_exception.cpp \
                      test_treeMap.cpp \
                      test_counter.cpp  \
                      test_osRandom.cpp \

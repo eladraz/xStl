@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -144,6 +144,14 @@ public:
     cException(const cException& other);
 
     /**
+     * @brief Assignment. Deep-copies an owned message (the implicit
+     *        shallow copy freed the same buffer twice).
+     *
+     * @param other The exception to copy.
+     */
+    cException& operator=(const cException& other);
+
+    /**
      * @brief Virtual destructor. Allow virtual inheritance.
      */
     virtual ~cException();
@@ -208,7 +216,7 @@ protected:
      */
     character* m_message;
     /**
-     * @brief Should use operator delete over m_message
+     * @brief Should use operator delete[] over m_message (allocated with new[])
      */
     bool m_shouldDelete;
     /**

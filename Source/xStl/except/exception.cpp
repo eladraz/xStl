@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -116,13 +116,32 @@ cException::cException(const cException& other) :
     }
 }
 
+cException& cException::operator=(const cException& other)
+{
+    if (this == &other) return *this;
+    free();
+    m_shouldDelete = false;
+    m_messageNumber = other.m_messageNumber;
+    m_atFile = other.m_atFile;
+    m_atLine = other.m_atLine;
+    if (other.m_message != NULL)
+    {
+        if (other.m_shouldDelete)
+            changeMessageString(other.m_message);
+        else
+            m_message = other.m_message;
+    }
+    return *this;
+}
+
 void cException::free()
 {
     if (m_shouldDelete)
     {
-        delete m_message;
+        delete[] m_message;
     }
     m_message = NULL;
+    m_shouldDelete = false;
 }
 
 cException::~cException()
