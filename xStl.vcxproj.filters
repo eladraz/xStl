@@ -394,6 +394,9 @@
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\utils\algorithm.h">
       <Filter>Header Files\Utils.h</Filter>
     </ClInclude>
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\utils\move.h">
+      <Filter>Header Files\Utils.h</Filter>
+    </ClInclude>
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\utils\arguments.h">
       <Filter>Header Files\Utils.h</Filter>
     </ClInclude>

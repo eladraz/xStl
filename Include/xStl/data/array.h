@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -49,6 +49,7 @@
 #include "xStl/types.h"
 #include "xStl/operators.h"
 #include "xStl/utils/algorithm.h"
+#include "xStl/utils/move.h"
 #include "xStl/except/assert.h"
 
 #ifdef XSTL_WINDOWS
@@ -124,6 +125,13 @@ public:
      * @param other The array to copy.
      */
     cArray(const cArray<T>& other);
+
+#ifdef XSTL_HAS_CXX11
+    /**
+     * Move constructor. Steals the buffer of 'other', which is left empty.
+     */
+    cArray(cArray<T>&& other) noexcept;
+#endif
 
     /**
      * @brief Virtual destructor. Used for cBuffer implementation.
@@ -234,6 +242,67 @@ public:
      */
     virtual void append(const cArray<T>& array);
 
+#ifdef XSTL_HAS_CXX11
+    /**
+     * Append an object by moving it to the end of the array.
+     */
+    virtual void append(T&& object);
+#endif
+
+    /**
+     * @return true if the array holds no elements.
+     */
+    bool isEmpty() const;
+
+    /**
+     * @return The first/last element. Throws EXCEPTION_OUT_OF_RANGE when the
+     *         array is empty.
+     */
+    T& getFirst();
+    const T& getFirst() const;
+    T& getLast();
+    const T& getLast() const;
+
+    /**
+     * Remove the last element. Throws EXCEPTION_OUT_OF_RANGE when empty.
+     */
+    void removeLast();
+
+    /**
+     * Insert an element before 'index' (index == getSize() appends).
+     * Throws EXCEPTION_OUT_OF_RANGE if index > getSize().
+     */
+    void insert(uint index, const T& object);
+
+    /**
+     * Insert 'count' elements, starting at 'p', before 'index'. The source
+     * range may point into this array.
+     */
+    void insert(uint index, const T* p, uint count);
+
+    /**
+     * Remove 'count' elements starting at 'index'. Throws
+     * EXCEPTION_OUT_OF_RANGE if the range exceeds the array.
+     */
+    void remove(uint index, uint count = 1);
+
+    /**
+     * Make sure at least 'capacity' elements fit without reallocation. The
+     * size and the contents are unchanged.
+     */
+    void reserve(uint capacity);
+
+    /**
+     * @return The number of elements the array can hold without reallocation.
+     */
+    uint getCapacity() const;
+
+    /**
+     * Change the size of the array (preserving the contents). New elements
+     * are copies of 'fill'.
+     */
+    void changeSize(uint newSize, const T& fill);
+
 
     // Todo
     //void insert(const T& object, const iterator& index);
@@ -325,6 +394,10 @@ public:
      * @return A reference to this array.
      */
     cArray<T>& operator = (const cArray<T>& other);
+
+#ifdef XSTL_HAS_CXX11
+    cArray<T>& operator = (cArray<T>&& other) noexcept;
+#endif
 
     /**
      * @brief Create a new array that contains this array followed by another
@@ -598,6 +671,20 @@ public:
     };
 
 protected:
+    /**
+     * Grow the array to 'newSize' elements for an append-like operation, the
+     * contents are preserved. When the allocation is full it grows to
+     * max(pageRound(newSize), 2 * capacity, 4), otherwise nothing is
+     * reallocated.
+     */
+    void growForAppend(uint newSize);
+
+    /**
+     * Reallocate the buffer to 'newAlloc' elements (>= m_size), relocating
+     * the first m_size elements. Does not change m_size.
+     */
+    virtual void reallocateBuffer(uint newAlloc);
+
     /* Private methods */
     friend class cTestArray;
 

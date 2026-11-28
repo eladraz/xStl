@@ -50,6 +50,19 @@ esac],[tests=false])
 AM_CONDITIONAL(TESTS, test x$tests = xtrue)
 
 
+# xStl requires C++11 at minimum: add -std=c++11 when the compiler does not
+# accept C++11 by default.
+AC_LANG_PUSH([C++])
+AC_MSG_CHECKING([whether $CXX accepts C++11 by default])
+AC_COMPILE_IFELSE([AC_LANG_SOURCE([[#if __cplusplus < 201103L
+#error no c++11
+#endif
+int main() { return 0; }]])],
+	[AC_MSG_RESULT([yes]); CXX11_FLAG=""],
+	[AC_MSG_RESULT([no]); CXX11_FLAG="-std=c++11"])
+AC_LANG_POP([C++])
+CXXFLAGS="$CXXFLAGS $CXX11_FLAG"
+
 CFLAGS_XSTL_COMMON="-Wall -fPIC -DLINUX -Wno-write-strings"
 AC_SUBST(CFLAGS_XSTL_COMMON)
 

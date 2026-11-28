@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -89,63 +89,78 @@ template <class T>
 void cSArray<T>::changeSize(uint newSize,
                             bool preserveMemory /*= true*/)
 {
-	if ((newSize != 0) && (preserveMemory))
+    // Same policy as cArray; reallocateBuffer() copies with memcpy
+    cArray<T>::changeSize(newSize, preserveMemory);
+}
+
+template <class T>
+void cSArray<T>::reallocateBuffer(uint newAlloc)
+{
+    T* buffer = new T[newAlloc];
+    if (buffer == NULL)
     {
-	    uint new_alloc = this->pageRound(newSize);
-	    T* buffer;
-
-	    /* Create a new buffer and copy the data to it, if needed */
-	    if ((uint)t_abs((int)new_alloc - (int)this->m_allocatedArray) >=
-                                                             this->m_pageSize)
-	    {
-		    /* Need to realloc the buffer */
-		    buffer = new T[new_alloc];
-            if (buffer == NULL)
-            {
-                    XSTL_THROW(cException, EXCEPTION_OUT_OF_MEM);
-            }
-
-		    if (this->m_array != NULL)
-		    {
-                cOS::memcpy(buffer, this->m_array,
-                            t_min(newSize, this->m_size) * sizeof(T));
-			    delete [] this->m_array;
-		    }
-
-		    /* Assign the new array */
-		    this->m_array = buffer;
-		    this->m_size  = newSize;
-		    this->m_allocatedArray = new_alloc;
-	    } else
-	    {
-		    /* Just increase the space needed */
-		    this->m_size = newSize;
-	    }
-    } else
-    {
-        cArray<T>::changeSize(newSize, preserveMemory);
+        XSTL_THROW(cException, EXCEPTION_OUT_OF_MEM);
     }
+    if (this->m_array != NULL)
+    {
+        cOS::memcpy(buffer, this->m_array, this->m_size * sizeof(T));
+        delete [] this->m_array;
+    }
+    this->m_array = buffer;
+    this->m_allocatedArray = newAlloc;
 }
 
 template <class T>
 void cSArray<T>::append(const T& object)
 {
-	changeSize(this->m_size + 1);
-    cOS::memcpy(this->m_array + this->m_size - 1, &object, sizeof(T));
+    // 'object' may live inside this array: copy it before reallocating
+    T copy;
+    cOS::memcpy(&copy, &object, sizeof(T));
+    this->growForAppend(this->m_size + 1);
+    cOS::memcpy(this->m_array + this->m_size - 1, &copy, sizeof(T));
 }
+
+#ifdef XSTL_HAS_CXX11
+template <class T>
+void cSArray<T>::append(T&& object)
+{
+    append(static_cast<const T&>(object));
+}
+
+template <class T>
+cSArray<T>::cSArray(cSArray<T>&& other) noexcept :
+    cArray<T>(static_cast<cArray<T>&&>(other))
+{
+}
+
+template <class T>
+cSArray<T>& cSArray<T>::operator = (cSArray<T>&& other) noexcept
+{
+    cArray<T>::operator = (static_cast<cArray<T>&&>(other));
+    return *this;
+}
+#endif
 
 template <class T>
 void cSArray<T>::append(const cArray<T>& array)
 {
-	// Save the rest of the bytes left.
-	uint org_size = this->m_size;
-	uint add_size = array.getSize();
+    uint add_size = array.getSize();
+    if (add_size == 0)
+    {
+        return;
+    }
+    const T* src = array.getBuffer();
+    if ((this->m_array != NULL) && (src >= this->m_array) &&
+        (src < this->m_array + this->m_size))
+    {
+        // Appending a part of itself
+        cArray<T>::append(array);
+        return;
+    }
 
-	// Change the size to the size of both arrays.
-	changeSize(this->m_size + array.getSize());
-
-    // Copy the elements
-    cOS::memcpy(this->m_array + org_size, array.getBuffer(), sizeof(T)*add_size);
+    uint org_size = this->m_size;
+    this->growForAppend(org_size + add_size);
+    cOS::memcpy(this->m_array + org_size, src, sizeof(T)*add_size);
 }
 
 
