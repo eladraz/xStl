@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -333,6 +333,55 @@ public:
      *    failure.
      */
     static int64 getRealtimeNanoseconds();
+
+    /**
+     * @brief Monotonic clock in milliseconds (arbitrary origin, normally the
+     *    system boot). Usable as the guest GetTickCount.
+     *
+     * @details Real mode: getMonotonicNanoseconds() / 1000000. When a virtual
+     *    time is installed (see setVirtualTimeMilliseconds) it returns the
+     *    virtual value instead, so tests are deterministic. The clock never
+     *    goes backwards in real mode; in virtual mode it only moves by
+     *    advanceVirtualTimeMilliseconds / setVirtualTimeMilliseconds.
+     *
+     * @return The 64 bit millisecond count (does not wrap in practice).
+     * @throws cException if the operating system fails to report the time.
+     */
+    static uint64 getTickMilliseconds();
+
+    /**
+     * @brief The low 32 bits of getTickMilliseconds(): the Win32
+     *    GetTickCount value, which wraps every 2^32 ms (49.7 days). Compute
+     *    intervals with unsigned 32 bit subtraction.
+     */
+    static uint32 getTickCount();
+
+    /**
+     * @brief Test hook: switch the millisecond clock to a virtual time.
+     *
+     * @details After the call getTickMilliseconds() and getTickCount()
+     *    return 'milliseconds' and stay there until
+     *    advanceVirtualTimeMilliseconds(). Only these two functions are
+     *    affected (not getMonotonicNanoseconds or sleeps). The hook is
+     *    process wide and is meant to be driven from a single thread (the
+     *    test setup); reading the clock from other threads is fine only
+     *    while nobody changes the hook.
+     *
+     * @param milliseconds The current virtual time.
+     */
+    static void setVirtualTimeMilliseconds(uint64 milliseconds);
+
+    /**
+     * @brief Move the virtual clock forward (it wraps at 2^64).
+     * @throws cException (EXCEPTION_VIOLATION) if no virtual time is set.
+     */
+    static void advanceVirtualTimeMilliseconds(uint64 milliseconds);
+
+    /** @brief Return to the real clock. */
+    static void clearVirtualTime();
+
+    /** @return True while a virtual time is installed. */
+    static bool isVirtualTime();
 
     //
     // Process functions
