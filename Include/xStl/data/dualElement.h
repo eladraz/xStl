@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -91,6 +91,39 @@ public:
     bool operator != (const cDualElement<A,B>& other) const
     {
         return !((other.m_a == m_a) && (other.m_b == m_b));
+    }
+
+    /**
+     * @brief Lexicographic order: the first members, then the second.
+     *
+     * @param other The pair to compare with.
+     * @return True if this pair precedes 'other'. Needs operator < of A and B.
+     */
+    bool operator < (const cDualElement<A,B>& other) const
+    {
+        if (m_a < other.m_a)
+            return true;
+        if (other.m_a < m_a)
+            return false;
+        return m_b < other.m_b;
+    }
+
+    /// @return True if this pair does not follow 'other'.
+    bool operator <= (const cDualElement<A,B>& other) const
+    {
+        return !(other < *this);
+    }
+
+    /// @return True if this pair follows 'other'.
+    bool operator > (const cDualElement<A,B>& other) const
+    {
+        return other < *this;
+    }
+
+    /// @return True if this pair does not precede 'other'.
+    bool operator >= (const cDualElement<A,B>& other) const
+    {
+        return !(*this < other);
     }
 
     /**

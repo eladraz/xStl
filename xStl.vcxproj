@@ -490,6 +490,8 @@
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\counter.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\datastream.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\dualElement.h" />
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\treeMap.h" />
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\treeSet.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\endian.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\hash.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\nstring.h" />
