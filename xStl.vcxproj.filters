@@ -108,6 +108,9 @@
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\data\hash.cpp">
       <Filter>Source Files\data</Filter>
     </ClCompile>
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\data\nstring.cpp">
+      <Filter>Source Files\data</Filter>
+    </ClCompile>
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\data\queueFifo.cpp">
       <Filter>Source Files\data</Filter>
     </ClCompile>
@@ -437,6 +440,9 @@
       <Filter>Header Files\data.h</Filter>
     </ClInclude>
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\hash.h">
+      <Filter>Header Files\data.h</Filter>
+    </ClInclude>
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\nstring.h">
       <Filter>Header Files\data.h</Filter>
     </ClInclude>
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\list.h">
