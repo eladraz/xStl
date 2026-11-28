@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -110,9 +110,68 @@ public:
         TESTS_ASSERT(grown);
     }
 
+    // The millisecond clock: real mode is monotonic and agrees with the
+    // nanosecond clock; the virtual hook is deterministic and wraps like
+    // GetTickCount
+    void test_tickClock()
+    {
+        TESTS_ASSERT(!cOS::isVirtualTime());
+        uint64 ns0 = cOS::getMonotonicNanoseconds();
+        uint64 ms = cOS::getTickMilliseconds();
+        uint64 ns1 = cOS::getMonotonicNanoseconds();
+        TESTS_ASSERT(ms >= ns0 / 1000000ULL);
+        TESTS_ASSERT(ms <= ns1 / 1000000ULL);
+        uint64 last = ms;
+        for (uint i = 0; i < 1000; i++)
+        {
+            uint64 now = cOS::getTickMilliseconds();
+            TESTS_ASSERT(now >= last);
+            last = now;
+        }
+        // The 32 bit count is the low half
+        uint32 lo = cOS::getTickCount();
+        uint32 expect = (uint32)(cOS::getTickMilliseconds() & 0xFFFFFFFFULL);
+        TESTS_ASSERT((uint32)(expect - lo) < 1000);
+
+        // The real clock really advances over a sleep
+        uint64 before = cOS::getTickMilliseconds();
+        cOS::sleepMillisecond(30);
+        TESTS_ASSERT(cOS::getTickMilliseconds() - before >= 20);
+
+        // Virtual mode
+        TESTS_EXCEPTION(cOS::advanceVirtualTimeMilliseconds(1));
+        cOS::setVirtualTimeMilliseconds(1000);
+        TESTS_ASSERT(cOS::isVirtualTime());
+        TESTS_ASSERT(cOS::getTickMilliseconds() == 1000);
+        TESTS_ASSERT(cOS::getTickCount() == 1000);
+        cOS::sleepMillisecond(5);           // sleeping does not move it
+        TESTS_ASSERT(cOS::getTickMilliseconds() == 1000);
+        cOS::advanceVirtualTimeMilliseconds(250);
+        TESTS_ASSERT(cOS::getTickMilliseconds() == 1250);
+        cOS::advanceVirtualTimeMilliseconds(0);
+        TESTS_ASSERT(cOS::getTickMilliseconds() == 1250);
+
+        // The 32 bit count wraps after 49.7 days, the 64 bit one does not
+        cOS::setVirtualTimeMilliseconds(0xFFFFFFF0ULL);
+        uint32 start = cOS::getTickCount();
+        TESTS_ASSERT(start == 0xFFFFFFF0u);
+        cOS::advanceVirtualTimeMilliseconds(0x20);
+        TESTS_ASSERT(cOS::getTickCount() == 0x10u);
+        TESTS_ASSERT((uint32)(cOS::getTickCount() - start) == 0x20u);
+        TESTS_ASSERT(cOS::getTickMilliseconds() == 0x100000010ULL);
+        cOS::setVirtualTimeMilliseconds(0);
+        TESTS_ASSERT(cOS::getTickCount() == 0);
+
+        // Back to the real clock
+        cOS::clearVirtualTime();
+        TESTS_ASSERT(!cOS::isVirtualTime());
+        TESTS_ASSERT(cOS::getTickMilliseconds() >= last);
+    }
+
     // Perform the test
     virtual void test()
     {
+        test_tickClock();
         test_environmentVariable();
         test_epochSeconds();
         test_processCpuTime();

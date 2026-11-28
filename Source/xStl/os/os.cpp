@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -44,5 +44,45 @@
 #include "xStl/os/mutex.h"
 #include "xStl/os/lock.h"
 #include "xStl/os/os.h"
+#include "xStl/except/exception.h"
 
 /* TODO! Left for cOS global implementation */
+
+// The virtual millisecond clock (test hook)
+static bool g_virtualTimeOn = false;
+static uint64 g_virtualTimeMs = 0;
+
+uint64 cOS::getTickMilliseconds()
+{
+    if (g_virtualTimeOn)
+        return g_virtualTimeMs;
+    return getMonotonicNanoseconds() / 1000000ULL;
+}
+
+uint32 cOS::getTickCount()
+{
+    return (uint32)(getTickMilliseconds() & 0xFFFFFFFFULL);
+}
+
+void cOS::setVirtualTimeMilliseconds(uint64 milliseconds)
+{
+    g_virtualTimeMs = milliseconds;
+    g_virtualTimeOn = true;
+}
+
+void cOS::advanceVirtualTimeMilliseconds(uint64 milliseconds)
+{
+    if (!g_virtualTimeOn)
+        XSTL_THROW(cException, EXCEPTION_VIOLATION);
+    g_virtualTimeMs += milliseconds;
+}
+
+void cOS::clearVirtualTime()
+{
+    g_virtualTimeOn = false;
+}
+
+bool cOS::isVirtualTime()
+{
+    return g_virtualTimeOn;
+}
