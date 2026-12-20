@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -210,6 +210,35 @@ public:
         TESTS_ASSERT_EQUAL(nil, cChar::getNullCharacter());
     }
 
+    // makeUpper() and makeLower() cover every character, also of a long
+    // string (they take its length once, not per character)
+    void test_case()
+    {
+        cString mixed = XSTL_STRING("aBc1 Z;");
+        TESTS_ASSERT(cString(mixed).makeUpper() == XSTL_STRING("ABC1 Z;"));
+        TESTS_ASSERT(cString(mixed).makeLower() == XSTL_STRING("abc1 z;"));
+
+        static const uint LONG_LENGTH = 1000000;
+        static const character PATTERN[] = XSTL_STRING("aBcD");
+        character* buffer = new character[LONG_LENGTH + 1];
+        for (uint i = 0; i < LONG_LENGTH; i++)
+            buffer[i] = PATTERN[i % 4];
+        buffer[LONG_LENGTH] = cChar::getNullCharacter();
+        cString text(buffer);
+        delete[] buffer;
+        TESTS_ASSERT_EQUAL(text.length(), LONG_LENGTH);
+        text.makeLower();
+        for (uint i = 0; i < LONG_LENGTH; i += 4)
+        {
+            TESTS_ASSERT_EQUAL(text[i], XSTL_CHAR('a'));
+            TESTS_ASSERT_EQUAL(text[i + 3], XSTL_CHAR('d'));
+        }
+        text.makeUpper();
+        TESTS_ASSERT_EQUAL(text[1], XSTL_CHAR('B'));
+        TESTS_ASSERT_EQUAL(text[LONG_LENGTH - 1], XSTL_CHAR('D'));
+        TESTS_ASSERT_EQUAL(text.length(), LONG_LENGTH);
+    }
+
     void test_right()
     {
         cString abc(ABC);
@@ -321,6 +350,7 @@ public:
         test_split();
         test_left();
         test_trim();
+        test_case();
     };
 
     // Return the name of the module
