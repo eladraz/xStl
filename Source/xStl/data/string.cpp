@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -464,7 +464,9 @@ cString::CompareType cString::icompare(const cString& other) const
 
 cString& cString::makeUpper()
 {
-    for (uint i = 0; i < length(); i++)
+    // length() scans for the terminator: take it once, not per character
+    const uint size = length();
+    for (uint i = 0; i < size; i++)
     {
         (*m_buffer)[i] = cChar::getUppercase((*m_buffer)[i]);
     }
@@ -474,7 +476,9 @@ cString& cString::makeUpper()
 
 cString& cString::makeLower()
 {
-    for (uint i = 0; i < length(); i++)
+    // length() scans for the terminator: take it once, not per character
+    const uint size = length();
+    for (uint i = 0; i < size; i++)
     {
         (*m_buffer)[i] = cChar::getLowercase((*m_buffer)[i]);
     }
