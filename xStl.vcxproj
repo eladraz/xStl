@@ -520,6 +520,7 @@
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\directoryFormatParser.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\event.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\futex.h" />
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\atomic.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\file.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\posixFile.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\poller.h" />

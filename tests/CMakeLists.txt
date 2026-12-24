@@ -89,6 +89,7 @@ add_executable(xstl_tests
      test_socketUnix.cpp
      test_poller.cpp
      test_futex.cpp
+     test_atomic.cpp
      test_virtualMemory.cpp
      test_fileExt.cpp)
 
