@@ -56,6 +56,19 @@ jobs:
         working-directory: tests
         run: ./out/bin/xstl_tests
 
+  cmake-windows:
+    name: CMake windows (library)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # The library only: the tests CMake project finds xStl under out/lib,
+      # which the multi-config MSVC generator does not lay out
+      - name: Build library
+        run: |
+          cmake -S . -B build -A x64
+          cmake --build build --config Release -j 4
+
   autotools:
     name: Autotools ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
