@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -68,6 +68,8 @@
 #define SOCKETEXCEPTION_LISTEN          ( 9 + SOCKET_EXCEPTION_BASE)
 /// Accepting a connection failed.
 #define SOCKETEXCEPTION_ACCEPT          (10 + SOCKET_EXCEPTION_BASE)
+/// A socket option (non-blocking, close-on-exec) could not be set.
+#define SOCKETEXCEPTION_OPTION_FAILED   (11 + SOCKET_EXCEPTION_BASE)
 
 
 /**

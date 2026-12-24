@@ -86,6 +86,7 @@ add_executable(xstl_tests
      test_posixPath.cpp
      test_posixProcess.cpp
      test_posixFile.cpp
+     test_socketUnix.cpp
      test_virtualMemory.cpp
      test_fileExt.cpp)
 

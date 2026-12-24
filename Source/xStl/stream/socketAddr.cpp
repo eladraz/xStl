@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -250,3 +250,137 @@ void cSockAddrIn::getAllHostsName(const cString& name,
         lists.append(ret);
     }
 }
+
+
+#if defined(XSTL_HAS_UNIX_SOCKETS)
+
+#include <string.h>
+#include "xStl/data/sarray.h"
+
+namespace {
+
+// Bytes of sockaddr_un before sun_path (sun_path is the last member)
+unsigned int addressHeaderSize()
+{
+    return (unsigned int)(sizeof(struct sockaddr_un) -
+                          sizeof(((struct sockaddr_un*)NULL)->sun_path));
+}
+
+} // namespace
+
+cSockAddrUn::cSockAddrUn() : m_length(sizeof(m_addr))
+{
+    memset(&m_addr, 0, sizeof(m_addr));
+    m_addr.sun_family = AF_UNIX;
+}
+
+cSockAddrUn::cSockAddrUn(const cString& path) : m_length(0)
+{
+    memset(&m_addr, 0, sizeof(m_addr));
+    m_addr.sun_family = AF_UNIX;
+    cSArray<char> ascii = path.getASCIIstring();
+    size_t length = strlen(ascii.getBuffer());
+    if ((length == 0) || (length >= sizeof(m_addr.sun_path)))
+    {
+        XSTL_THROW(cSocketException, SOCKETEXCEPTION_ADDRESS_ERROR);
+    }
+    memcpy(m_addr.sun_path, ascii.getBuffer(), length + 1);
+    setLength(addressHeaderSize() + (unsigned int)length + 1);
+}
+
+cSockAddrUn::cSockAddrUn(const cSockAddrUn& other) : cSockAddr(),
+    m_length(other.m_length)
+{
+    memcpy(&m_addr, &other.m_addr, sizeof(m_addr));
+}
+
+cSockAddrUn& cSockAddrUn::operator = (const cSockAddrUn& other)
+{
+    if (this != &other)
+    {
+        memcpy(&m_addr, &other.m_addr, sizeof(m_addr));
+        m_length = other.m_length;
+    }
+    return *this;
+}
+
+cSockAddrUn::~cSockAddrUn()
+{
+}
+
+#if defined(XSTL_HAS_ABSTRACT_UNIX_SOCKETS)
+cSockAddrUn cSockAddrUn::abstractName(const cString& name)
+{
+    cSockAddrUn result;
+    cSArray<char> ascii = name.getASCIIstring();
+    size_t length = strlen(ascii.getBuffer());
+    if ((length == 0) || (length + 1 >= sizeof(result.m_addr.sun_path)))
+    {
+        XSTL_THROW(cSocketException, SOCKETEXCEPTION_ADDRESS_ERROR);
+    }
+    memcpy(result.m_addr.sun_path + 1, ascii.getBuffer(), length);
+    result.setLength(addressHeaderSize() + 1 + (unsigned int)length);
+    return result;
+}
+
+bool cSockAddrUn::isAbstract() const
+{
+    return (m_length > addressHeaderSize() + 1) && (m_addr.sun_path[0] == 0);
+}
+#endif
+
+cString cSockAddrUn::getPath() const
+{
+    // Both a path (with its NUL) and an abstract name (with its leading NUL)
+    // occupy header + 1 + name bytes; the name is that minus one.
+    bool abstract = false;
+#if defined(XSTL_HAS_ABSTRACT_UNIX_SOCKETS)
+    abstract = isAbstract();
+#endif
+    unsigned int start = abstract ? 1 : 0;
+    size_t length = 0;
+    if (m_length > addressHeaderSize() + 1)
+    {
+        length = m_length - addressHeaderSize() - 1;
+    }
+    if (length > sizeof(m_addr.sun_path) - start)
+    {
+        length = sizeof(m_addr.sun_path) - start;
+    }
+    cSArray<char> text((uint)length + 1);
+    memcpy(text.getBuffer(), m_addr.sun_path + start, length);
+    text.getBuffer()[length] = '\0';
+    return cString(text.getBuffer());
+}
+
+cString cSockAddrUn::getName() const
+{
+#if defined(XSTL_HAS_ABSTRACT_UNIX_SOCKETS)
+    if (isAbstract())
+    {
+        return cString("unix:@") << getPath();
+    }
+#endif
+    return cString("unix:") << getPath();
+}
+
+unsigned int cSockAddrUn::getSize() const
+{
+    return m_length;
+}
+
+LPSOCKADDR cSockAddrUn::getAddr() const
+{
+    return (LPSOCKADDR)&m_addr;
+}
+
+void cSockAddrUn::setLength(unsigned int length)
+{
+    m_length = length;
+#if defined(XSTL_MACOSX)
+    // BSD sockaddr_un carries its own length
+    m_addr.sun_len = (uint8)length;
+#endif
+}
+
+#endif // XSTL_HAS_UNIX_SOCKETS

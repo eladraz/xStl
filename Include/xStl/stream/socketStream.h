@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -56,12 +56,15 @@
 #include "xStl/stream/basicIO.h"
 #include "xStl/stream/socketException.h"
 #include "xStl/stream/socketAddr.h"
+#include "xStl/os/posixFile.h"
 
-#if defined(XSTL_WINDOWS) || defined (XSTL_CE)
+#if defined(XSTL_WINDOWS)
     /*
-     * Windows version
-     * You must include the ws2_32.lib
+     * Windows version: Winsock 2 (ws2_32.lib, linked by socketStream.cpp)
      */
+    #include <winsock2.h>
+    #include <ws2tcpip.h>
+#elif defined (XSTL_CE)
     #include <Winsock.h>
 #else
 #ifdef XSTL_LINUX
@@ -191,6 +194,12 @@ public:
     // Socket class functions
 
     /**
+     * @brief Returned by receive(), send() and sendVector() when a
+     *    non-blocking socket made no progress.
+     */
+    enum { IO_WOULD_BLOCK = -1 };
+
+    /**
      * @brief Init the socket object into a protocol.
      *
      * @details The default arguments creates a TCP socket.
@@ -209,9 +218,82 @@ public:
                 bool disableNagle = false);
 
     /**
+     * @brief Create a socket of the address family of @a addressOfFamily.
+     *
+     * @details The protocol is the default one of the family. The socket is
+     *    close-on-exec (not inherited on Windows) and never raises SIGPIPE.
+     *
+     * @param addressOfFamily An address whose family is used (not connected).
+     * @param type SOCK_STREAM or SOCK_DGRAM.
+     * @throws cSocketException (CREATION_FAILED) in case of failure.
+     */
+    void create(const cSockAddr& addressOfFamily, int type = SOCK_STREAM);
+
+    /**
      * @brief Close the created socket.
      */
     void close();
+
+    /**
+     * @brief True if the socket was created (and not closed).
+     */
+    bool isOpen() const { return m_isInit; }
+
+    /**
+     * @brief Switch the socket into (or out of) non-blocking mode.
+     *
+     * @throws cSocketException (SOCKETEXCEPTION_OPTION_FAILED) on failure.
+     */
+    void setNonBlocking(bool enable);
+
+    /**
+     * @brief Set or clear close-on-exec (the socket is not inherited by
+     *    child processes).
+     *
+     * @throws cSocketException (SOCKETEXCEPTION_OPTION_FAILED) on failure.
+     */
+    void setCloseOnExec(bool enable);
+
+    /**
+     * @brief Receive up to @a length bytes; returns at once (no timeout).
+     *
+     * @return The number of bytes received (> 0); 0 when the peer closed the
+     *    connection (after which isEOS() is true); IO_WOULD_BLOCK when the
+     *    socket is non-blocking and nothing is available.
+     * @throws cSocketException (SOCKETEXCEPTION_READ_FAILED) on other errors.
+     */
+    int64 receive(void* buffer, uint64 length);
+
+    /**
+     * @brief Send up to @a length bytes; returns at once (no timeout).
+     *
+     * @return The number of bytes sent, or IO_WOULD_BLOCK.
+     * @throws cSocketException (SOCKETEXCEPTION_WRITE_FAILED) on other errors.
+     */
+    int64 send(const void* buffer, uint64 length);
+
+    /**
+     * @brief Gather-send the buffers of @a iov, in order.
+     *
+     * @param iov The buffers.
+     * @param count The number of buffers, in [0, cPosixFile::MAX_IOVECS].
+     * @return The number of bytes sent, or IO_WOULD_BLOCK.
+     * @throws cSocketException (SOCKETEXCEPTION_WRITE_FAILED) on a bad count or
+     *    other errors.
+     */
+    int64 sendVector(const cPosixIoVec* iov, int count);
+
+    /**
+     * @brief Accept a pending connection without blocking.
+     *
+     * @details @a newSocket is closed first. For a non-blocking listener with
+     *    no pending connection, returns false.
+     *
+     * @param newSocket Receives the new connection.
+     * @return True if a connection was accepted.
+     * @throws cSocketException (SOCKETEXCEPTION_ACCEPT) on other errors.
+     */
+    bool tryAccept(cSocketStream& newSocket);
 
     /**
      * @brief Establish a connection to a peer by its address.
@@ -406,6 +488,11 @@ public:
     virtual uint getPipeReadBestRequest() const { return 256; }
 
 private:
+    /**
+     * @brief Create the socket for create(); @a af is the address family.
+     */
+    void openSocket(int protocol, int type, int af, bool disableNagle);
+
     /**
      * @brief Protected members and functions
      */

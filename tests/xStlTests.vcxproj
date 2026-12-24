@@ -201,6 +201,7 @@
     <ClCompile Include="$(XSTL_PATH)\tests\test_posixPath.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_posixProcess.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_posixFile.cpp" />
+    <ClCompile Include="$(XSTL_PATH)\tests\test_socketUnix.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_virtualMemory.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_fileExt.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_stream.cpp" />

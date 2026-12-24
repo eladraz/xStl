@@ -100,6 +100,9 @@
     #define XSTL_WINDOWS
     #define XSTL_64BIT
 
+    // Winsock 2 must precede windows.h, which would otherwise pull in winsock.h
+    #include <winsock2.h>
+    #include <ws2tcpip.h>
     #include <windows.h>
 
     #define XSTL_LITTLE_ENDIAN
@@ -110,6 +113,8 @@
     // Separate Ring0 applications from Ring3 applications
     #ifndef _KERNEL
         #define XSTL_WINDOWS
+        #include <winsock2.h>
+        #include <ws2tcpip.h>
         #include <windows.h>
     #else
         // Compile with the NTDDK
@@ -134,6 +139,10 @@
         #define XSTL_MACOSX
     #endif
 
+    // The system headers must define their own typedefs (uint, ushort, ...)
+    // before the 'uint' macro below replaces the name. sys/types.h is guarded,
+    // so a later include of it (for example through a socket header) is a no-op.
+    #include <sys/types.h>
     #include <memory.h>
     #include <string.h>
 

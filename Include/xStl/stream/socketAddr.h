@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -59,8 +59,18 @@
 #include "xStl/stream/socketException.h"
 
 
-#if defined(XSTL_WINDOWS) || defined (XSTL_CE)
-    /* Windows socket include files */
+#if defined(XSTL_WINDOWS)
+    /* Windows socket include files: Winsock 2 (types.h includes it before windows.h) */
+    #include <winsock2.h>
+    #include <ws2tcpip.h>
+    #if defined(_MSC_VER) && (_MSC_VER >= 1911)
+        #if __has_include(<afunix.h>)
+            #include <afunix.h>
+            #define XSTL_HAS_UNIX_SOCKETS 1
+        #endif
+    #endif
+#elif defined (XSTL_CE)
+    /* Windows CE socket include files */
     #include <Winsock.h>
 #else
 #ifdef XSTL_LINUX
@@ -68,10 +78,16 @@
     #undef __USE_MISC
     #include <sys/types.h>
     #include <sys/socket.h>
+    #include <sys/un.h>
     #include <netinet/in.h>
     #include <arpa/inet.h>
     #include <netdb.h>
     typedef struct sockaddr_in SOCKADDR_IN;
+    #define XSTL_HAS_UNIX_SOCKETS 1
+    #if defined(__linux__)
+        // Linux abstract names: a leading NUL byte in sun_path, no file
+        #define XSTL_HAS_ABSTRACT_UNIX_SOCKETS 1
+    #endif
 #else
     // Unknown version
     #error "Unknown platform for files!\n"
@@ -274,6 +290,83 @@ public:
      */
     cSockAddrIn & operator = (const cSockAddrIn &other);
 };
+
+
+#if defined(XSTL_HAS_UNIX_SOCKETS)
+/**
+ * @brief An AF_UNIX (UNIX-domain) socket address.
+ *
+ * @details A filesystem path on every platform that has AF_UNIX sockets. On
+ *    Linux an abstract name (no file, leading NUL byte) is also available,
+ *    see XSTL_HAS_ABSTRACT_UNIX_SOCKETS.
+ */
+class cSockAddrUn : public cSockAddr
+{
+public:
+    /**
+     * @brief Empty AF_UNIX address. getSize() is the full struct, which is the
+     *    right buffer size for accept() output.
+     */
+    cSockAddrUn();
+
+    /**
+     * @brief Filesystem path address.
+     *
+     * @param path The path of the socket file.
+     * @throws cSocketException (SOCKETEXCEPTION_ADDRESS_ERROR) if the path is
+     *    empty or does not fit in sun_path.
+     */
+    explicit cSockAddrUn(const cString& path);
+
+    /** @brief Copy constructor. */
+    cSockAddrUn(const cSockAddrUn& other);
+
+    /** @brief Assignment operator. */
+    cSockAddrUn& operator = (const cSockAddrUn& other);
+
+    /** @brief Virtual destructor. */
+    virtual ~cSockAddrUn();
+
+#if defined(XSTL_HAS_ABSTRACT_UNIX_SOCKETS)
+    /**
+     * @brief Linux abstract name address (no file on disk).
+     *
+     * @throws cSocketException (SOCKETEXCEPTION_ADDRESS_ERROR) if the name is
+     *    empty or too long.
+     */
+    static cSockAddrUn abstractName(const cString& name);
+
+    /** @brief True for an abstract name address. */
+    bool isAbstract() const;
+#endif
+
+    /**
+     * @brief The path, or the abstract name without its leading NUL.
+     */
+    cString getPath() const;
+
+    // cSockAddr interface
+
+    /** @brief "unix:<path>" or "unix:@<name>" for an abstract name. */
+    virtual cString getName() const;
+
+    /** @brief The exact length passed to bind() or connect(). */
+    virtual unsigned int getSize() const;
+
+    /** @brief The sockaddr_un struct. */
+    virtual LPSOCKADDR getAddr() const;
+
+private:
+    /** @brief The platform address struct. */
+    struct sockaddr_un m_addr;
+
+    /** @brief The length of the valid part of m_addr. */
+    unsigned int m_length;
+
+    /** @brief Set m_length (and sun_len on macOS). */
+    void setLength(unsigned int length);
+};
+#endif
 
 
 /** @} */
