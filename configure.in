@@ -16,6 +16,7 @@ AC_CHECK_HEADERS([sys/types.h sys/stat.h stdio.h stdlib.h string.h stdlib.h errn
 AC_CHECK_LIB([pthread], [pthread_mutex_init], [], [
  		echo "pthread library is missing. pthread is required for this program"
     		exit -1])
+AC_SEARCH_LIBS([dlopen], [dl])
 
 AC_HEADER_STDBOOL
 AC_C_CONST

@@ -92,6 +92,7 @@ add_executable(xstl_tests
      test_atomic.cpp
      test_thread.cpp
      test_threadLocal.cpp
+     test_dynamicLibrary.cpp
      test_virtualMemory.cpp
      test_fileExt.cpp)
 
@@ -144,4 +145,17 @@ target_compile_features(xstl_tests PRIVATE cxx_range_for)
 # The raw Linux futex calls are tested on Linux only
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	target_sources(xstl_tests PRIVATE test_linuxFutex.cpp)
+endif()
+
+# Shared object opened by test_dynamicLibrary.cpp (the Unix tests use it; the
+# Windows tests use kernel32.dll). It lands next to the test binary, and the
+# test gets its path at build time.
+if(UNIX)
+	add_library(xstl_dynamicLibrary_fixture SHARED dynamicLibrary_fixture.c)
+	set_target_properties(xstl_dynamicLibrary_fixture PROPERTIES
+		LIBRARY_OUTPUT_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY})
+	add_dependencies(xstl_tests xstl_dynamicLibrary_fixture)
+	target_compile_definitions(xstl_tests PRIVATE
+		"XSTL_DYNAMICLIB_FIXTURE_PATH=\"$<TARGET_FILE:xstl_dynamicLibrary_fixture>\"")
+	target_link_libraries(xstl_tests ${CMAKE_DL_LIBS})
 endif()

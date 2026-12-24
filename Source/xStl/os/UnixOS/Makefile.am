@@ -18,3 +18,4 @@ libxstl_unix_la_CPPFLAGS+= -DXSTL_UNICODE -D_UNICODE
 endif
 libxstl_unix_la_SOURCES += unixPosixProcess.cpp
 libxstl_unix_la_SOURCES += unixPoller.cpp
+libxstl_unix_la_SOURCES += unixDynamicLibrary.cpp

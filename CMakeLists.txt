@@ -98,6 +98,7 @@ list(APPEND XSTL_LIB_FILES
 
 list(APPEND XSTL_LIB_FILES
 	Source/xStl/os/filename.cpp
+	Source/xStl/os/dynamicLibrary.cpp
 	Source/xStl/os/lockable.cpp
 	Source/xStl/os/osrand.cpp
 	Source/xStl/os/threadedClass.cpp
@@ -161,6 +162,7 @@ if (UNIX)
 		Source/xStl/os/UnixOS/unixPosixProcess.cpp
 		Source/xStl/os/UnixOS/unixPosixFile.cpp
 		Source/xStl/os/UnixOS/unixPoller.cpp
+		Source/xStl/os/UnixOS/unixDynamicLibrary.cpp
 		Source/xStl/os/UnixOS/unixThreadLocalPointer.cpp
 	)
 endif()
@@ -181,6 +183,7 @@ if (WIN32)
 		Source/xStl/os/WindowsOS/winPosixPath.cpp
 		Source/xStl/os/WindowsOS/winPosixProcess.cpp
 		Source/xStl/os/WindowsOS/winPoller.cpp
+		Source/xStl/os/WindowsOS/winDynamicLibrary.cpp
 		Source/xStl/os/WindowsOS/winThreadLocalPointer.cpp
 		Source/xStl/os/WindowsOS/winPosixFile.cpp
 		Source/xStl/os/WindowsOS/windowsOS.cpp
@@ -193,6 +196,12 @@ add_library(xStlcm_static STATIC ${XSTL_LIB_FILES})
 if(NOT MSVC)
 	# xStl has no dllexport annotations, so an MSVC DLL would export nothing
 	add_library(xStlcm SHARED ${XSTL_LIB_FILES})
+endif()
+
+# dlopen (cDynamicLibrary) is in libc on glibc 2.34+ and in libdl before it
+if(UNIX)
+	target_link_libraries(xStlcm_static ${CMAKE_DL_LIBS})
+	target_link_libraries(xStlcm ${CMAKE_DL_LIBS})
 endif()
 
 add_definitions(-DXSTL_UNICODE)

@@ -156,6 +156,9 @@
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\thread.cpp">
       <Filter>Source Files\os</Filter>
     </ClCompile>
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\dynamicLibrary.cpp">
+      <Filter>Source Files\os</Filter>
+    </ClCompile>
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\ThreadedClass.cpp">
       <Filter>Source Files\os</Filter>
     </ClCompile>
@@ -169,6 +172,9 @@
       <Filter>Source Files\os\winOS</Filter>
     </ClCompile>
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\winThreadLocalPointer.cpp">
+      <Filter>Source Files\os\winOS</Filter>
+    </ClCompile>
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\winDynamicLibrary.cpp">
       <Filter>Source Files\os\winOS</Filter>
     </ClCompile>
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\event.cpp">
@@ -533,6 +539,9 @@
       <Filter>Header Files\os.h</Filter>
     </ClInclude>
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\posixProcess.h">
+      <Filter>Header Files\os.h</Filter>
+    </ClInclude>
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\dynamicLibrary.h">
       <Filter>Header Files\os.h</Filter>
     </ClInclude>
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\filename.h">
