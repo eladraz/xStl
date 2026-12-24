@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -66,7 +66,8 @@ cMemoryAccesserStream::cMemoryAccesserStream(const cMemoryAccesserStream& other)
     m_data(other.m_data),
     m_filePosition(other.m_filePosition),
     m_startAddress(other.m_startAddress),
-    m_endAddress(other.m_endAddress)
+    m_endAddress(other.m_endAddress),
+    m_ignoreFragments(other.m_ignoreFragments)
 {
     initSeek();
 }
