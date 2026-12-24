@@ -176,6 +176,7 @@ if (WIN32)
 		Source/xStl/os/WindowsOS/winVirtualMemory.cpp
 		Source/xStl/os/WindowsOS/winPosixPath.cpp
 		Source/xStl/os/WindowsOS/winPosixProcess.cpp
+		Source/xStl/os/WindowsOS/winPoller.cpp
 		Source/xStl/os/WindowsOS/winPosixFile.cpp
 		Source/xStl/os/WindowsOS/windowsOS.cpp
 		Source/xStl/stream/pipeStream.cpp

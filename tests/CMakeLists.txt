@@ -87,13 +87,9 @@ add_executable(xstl_tests
      test_posixProcess.cpp
      test_posixFile.cpp
      test_socketUnix.cpp
+     test_poller.cpp
      test_virtualMemory.cpp
      test_fileExt.cpp)
-
-# cPoller has no Windows implementation in this step (see the Windows poller)
-if(NOT WIN32)
-	target_sources(xstl_tests PRIVATE test_poller.cpp)
-endif()
 
 set(ENV{XSTL_PATH} ../)
 

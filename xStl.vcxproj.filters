@@ -192,6 +192,9 @@
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\winPosixProcess.cpp">
       <Filter>Source Files\os\winOS</Filter>
     </ClCompile>
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\winPoller.cpp">
+      <Filter>Source Files\os\winOS</Filter>
+    </ClCompile>
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\winRandom.cpp">
       <Filter>Source Files\os\winOS</Filter>
     </ClCompile>
