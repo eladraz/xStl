@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -67,6 +67,10 @@ namespace cOSDef {
      * @brief The eventHandle
      */
     typedef HANDLE eventHandle;
+    /**
+     * @brief A thread-local storage slot (a TLS index from TlsAlloc).
+     */
+    typedef DWORD tlsHandle;
     /**
      * @brief The fileHandle
      */

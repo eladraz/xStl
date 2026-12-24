@@ -168,6 +168,9 @@
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\winFutex.cpp">
       <Filter>Source Files\os\winOS</Filter>
     </ClCompile>
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\winThreadLocalPointer.cpp">
+      <Filter>Source Files\os\winOS</Filter>
+    </ClCompile>
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\event.cpp">
       <Filter>Source Files\os\winOS</Filter>
     </ClCompile>
@@ -566,6 +569,9 @@
       <Filter>Header Files\os.h</Filter>
     </ClInclude>
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\threadedClass.h">
+      <Filter>Header Files\os.h</Filter>
+    </ClInclude>
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\threadLocalPointer.h">
       <Filter>Header Files\os.h</Filter>
     </ClInclude>
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\threadUnsafeMemoryAccesser.h">

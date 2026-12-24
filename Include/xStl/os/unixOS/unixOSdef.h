@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -89,6 +89,10 @@ namespace cOSDef {
      * @brief The eventHandle
      */
     typedef pthread_unix_event_t eventHandle;
+    /**
+     * @brief A thread-local storage slot (a POSIX thread-specific data key).
+     */
+    typedef pthread_key_t tlsHandle;
     /**
      * @brief The systemTime.
      */

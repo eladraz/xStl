@@ -161,6 +161,7 @@ if (UNIX)
 		Source/xStl/os/UnixOS/unixPosixProcess.cpp
 		Source/xStl/os/UnixOS/unixPosixFile.cpp
 		Source/xStl/os/UnixOS/unixPoller.cpp
+		Source/xStl/os/UnixOS/unixThreadLocalPointer.cpp
 	)
 endif()
 if (WIN32)
@@ -180,6 +181,7 @@ if (WIN32)
 		Source/xStl/os/WindowsOS/winPosixPath.cpp
 		Source/xStl/os/WindowsOS/winPosixProcess.cpp
 		Source/xStl/os/WindowsOS/winPoller.cpp
+		Source/xStl/os/WindowsOS/winThreadLocalPointer.cpp
 		Source/xStl/os/WindowsOS/winPosixFile.cpp
 		Source/xStl/os/WindowsOS/windowsOS.cpp
 		Source/xStl/stream/pipeStream.cpp

@@ -302,6 +302,10 @@
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Kernel Debug|Win32'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Kernel Release|Win32'">true</ExcludedFromBuild>
     </ClCompile>
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\winThreadLocalPointer.cpp">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Kernel Debug|Win32'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Kernel Release|Win32'">true</ExcludedFromBuild>
+    </ClCompile>
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\event.cpp">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Kernel Debug|Win32'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Kernel Release|Win32'">true</ExcludedFromBuild>
@@ -538,6 +542,7 @@
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\streamMemoryAccesser.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\thread.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\threadedClass.h" />
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\threadLocalPointer.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\threadUnsafeMemoryAccesser.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\time.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\virtualMemory.h" />
