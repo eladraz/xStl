@@ -336,6 +336,7 @@
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Kernel Debug|Win32'">true</ExcludedFromBuild>
     </ClCompile>
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\winPosixFile.cpp" />
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\winPosixSocket.cpp" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\winFilename.cpp">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Kernel Debug|Win32'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Kernel Release|Win32'">true</ExcludedFromBuild>
@@ -536,6 +537,7 @@
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\atomic.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\file.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\posixFile.h" />
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\posixSocket.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\poller.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\fileException.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\filename.h" />

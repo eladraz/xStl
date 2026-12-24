@@ -161,6 +161,7 @@ if (UNIX)
 		Source/xStl/os/UnixOS/unixPosixPath.cpp
 		Source/xStl/os/UnixOS/unixPosixProcess.cpp
 		Source/xStl/os/UnixOS/unixPosixFile.cpp
+		Source/xStl/os/UnixOS/unixPosixSocket.cpp
 		Source/xStl/os/UnixOS/unixPoller.cpp
 		Source/xStl/os/UnixOS/unixDynamicLibrary.cpp
 		Source/xStl/os/UnixOS/unixProcessSignals.cpp
@@ -189,6 +190,7 @@ if (WIN32)
 		Source/xStl/os/WindowsOS/winProcessSignals.cpp
 		Source/xStl/os/WindowsOS/winThreadLocalPointer.cpp
 		Source/xStl/os/WindowsOS/winPosixFile.cpp
+		Source/xStl/os/WindowsOS/winPosixSocket.cpp
 		Source/xStl/os/WindowsOS/windowsOS.cpp
 		Source/xStl/stream/pipeStream.cpp
 	)

@@ -201,6 +201,9 @@
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\winPosixFile.cpp">
       <Filter>Source Files\os\winOS</Filter>
     </ClCompile>
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\winPosixSocket.cpp">
+      <Filter>Source Files\os\winOS</Filter>
+    </ClCompile>
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\winPosixPath.cpp">
       <Filter>Source Files\os\winOS</Filter>
     </ClCompile>
@@ -533,6 +536,9 @@
       <Filter>Header Files\os.h</Filter>
     </ClInclude>
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\posixFile.h">
+      <Filter>Header Files\os.h</Filter>
+    </ClInclude>
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\posixSocket.h">
       <Filter>Header Files\os.h</Filter>
     </ClInclude>
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\poller.h">
