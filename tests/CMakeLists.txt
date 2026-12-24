@@ -90,6 +90,7 @@ add_executable(xstl_tests
      test_poller.cpp
      test_futex.cpp
      test_atomic.cpp
+     test_thread.cpp
      test_virtualMemory.cpp
      test_fileExt.cpp)
 

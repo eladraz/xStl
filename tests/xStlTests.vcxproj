@@ -216,6 +216,7 @@
     <ClCompile Include="$(XSTL_PATH)\tests\test_string.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_stringStream.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_threadClasses.cpp" />
+    <ClCompile Include="$(XSTL_PATH)\tests\test_thread.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\tests.cpp" />
   </ItemGroup>
   <ItemGroup>

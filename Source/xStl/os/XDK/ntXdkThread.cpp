@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -37,6 +37,7 @@
  * Author: Elad Raz <e@eladraz.com>
  */
 #include "xStl/xStlPrecompiled.h"
+#include <errno.h>
 #include "xStl/types.h"
 #include "xStl/except/exception.h"
 #include "xStl/os/osDef.h"
@@ -44,10 +45,12 @@
 #include "xStl/os/threadedClass.h"
 #include "XDK/kernel.h"
 
-void cThread::execute(ThreadRoutine lpStartAddress, void * args)
+int32 cThread::tryExecute(ThreadRoutine lpStartAddress, void * args, uint32 stackSize)
 {
+    // The kernel chooses the stack size of a system thread
+    (void)stackSize;
     if (m_thread != INVALID_THREAD_HANDLE) {
-        XSTL_THROW(cException, EXCEPTION_FAILED);
+        return -EBUSY;
     }
 
     HANDLE hThread;
@@ -61,7 +64,7 @@ void cThread::execute(ThreadRoutine lpStartAddress, void * args)
 
     if (!NT_SUCCESS(status))
     {
-        XSTL_THROW(cException, EXCEPTION_FAILED);
+        return -ENOMEM;
     }
     ObReferenceObjectByHandle(hThread,
                               THREAD_ALL_ACCESS,
@@ -70,6 +73,9 @@ void cThread::execute(ThreadRoutine lpStartAddress, void * args)
                               (PVOID*)&m_thread,
                               NULL);
     ZwClose(hThread);
+    m_joinable = true;
+    m_id = (uint64)(uintptr_t)m_thread;
+    return 0;
 }
 
 void cThread::wait()
@@ -78,6 +84,10 @@ void cThread::wait()
         return;
 
     KeWaitForSingleObject(m_thread, Executive, KernelMode, FALSE, NULL);
+    ObDereferenceObject(m_thread);
+    m_thread = INVALID_THREAD_HANDLE;
+    m_joinable = false;
+    m_id = 0;
 }
 
 void cThread::kill()
@@ -86,12 +96,29 @@ void cThread::kill()
     //       find any other documented function!
     ObDereferenceObject(m_thread);
     m_thread = INVALID_THREAD_HANDLE;
+    m_joinable = false;
+    m_id = 0;
+}
+
+void cThread::detach()
+{
+    if (!m_joinable)
+        return;
+    ObDereferenceObject(m_thread);
+    m_thread = INVALID_THREAD_HANDLE;
+    m_joinable = false;
+    m_id = 0;
+}
+
+uint64 cThread::getCurrentId()
+{
+    return (uint64)(uintptr_t)getCurrentThreadHandle();
 }
 
 cThread::~cThread()
 {
     if (m_thread != INVALID_THREAD_HANDLE)
-        kill();
+        detach();
 }
 
 cOSDef::threadHandle cThread::getCurrentThreadHandle()

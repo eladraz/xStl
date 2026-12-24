@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -100,10 +100,8 @@ public:
     cThread();
 
     /**
-     * @brief Destructor. The destructor doesn't free any resources.
-     *
-     * @details Notice, that the thread can be running without any wrapper
-     *    class.
+     * @brief Destructor. A thread that is still joinable is detached, so its
+     *    resources are released when it ends. A running thread is not stopped.
      */
     ~cThread();
 
@@ -111,12 +109,28 @@ public:
     // Main function
 
     /**
-     * @brief Create the new thread
+     * @brief Create the new thread. Throws cException on failure.
      *
-     * @param lpStartAddress The routine which the new thread executes.
+     * @param routine The routine which the new thread executes.
      * @param args The argument which is passed to the routine.
+     * @param stackSize The stack size in bytes, or 0 for the default. Unix
+     *    rounds it up to the page size. Windows reserves at least this size.
      */
-    void execute(ThreadRoutine lpStartAddress, void* args);
+    void execute(ThreadRoutine routine, void* args, uint32 stackSize = 0);
+
+    /**
+     * @brief Create the new thread, reporting the error as a value.
+     *
+     * @param routine The routine which the new thread executes.
+     * @param args The argument which is passed to the routine.
+     * @param stackSize The stack size in bytes, or 0 for the default.
+     *
+     * @return 0 on success. Otherwise a negative POSIX errno value (-EINVAL
+     *    when the object already runs a thread or the stack size is below the
+     *    minimum, -EAGAIN, -ENOMEM). On Windows ERROR_NOT_ENOUGH_MEMORY maps to
+     *    -ENOMEM and every other failure to -EAGAIN.
+     */
+    int32 tryExecute(ThreadRoutine routine, void* args, uint32 stackSize = 0);
 
     /**
      * @brief Wait until the thread finishes its execution.
@@ -127,6 +141,31 @@ public:
      * @brief Stop the execution of the thread in the middle
      */
     void kill();
+
+    /**
+     * @brief Detach the thread. It releases its resources when it ends. The
+     *    object becomes empty. Does nothing when no thread is joinable.
+     */
+    void detach();
+
+    /**
+     * @brief True when a thread was started and was neither waited for, killed
+     *    nor detached.
+     */
+    bool isJoinable() const;
+
+    /**
+     * @brief The operating system id of the thread (Linux: the kernel tid).
+     *
+     * @return The id, valid once tryExecute succeeded. 0 for an empty object
+     *    and after detach().
+     */
+    uint64 getId() const;
+
+    /**
+     * @brief The operating system id of the calling thread.
+     */
+    static uint64 getCurrentId();
 
     /**
      * @brief Return the handler of the thread
@@ -161,6 +200,12 @@ private:
      * @brief The handle for the thread
      */
     cOSDef::threadHandle m_thread;
+
+    /// The operating system id, see getId().
+    uint64 m_id;
+
+    /// True while the thread is started and not waited, killed or detached.
+    bool m_joinable;
 };
 
 

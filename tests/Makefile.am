@@ -53,6 +53,7 @@ xstl_tests_SOURCES = test_compression.cpp \
                      test_poller.cpp \
                      test_futex.cpp \
                      test_atomic.cpp \
+                     test_thread.cpp \
                      test_linuxFutex.cpp \
                      test_virtualMemory.cpp \
                      test_fileExt.cpp
