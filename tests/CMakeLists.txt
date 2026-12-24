@@ -96,6 +96,7 @@ add_executable(xstl_tests
      test_dynamicLibrary.cpp
      test_processSignals.cpp
      test_virtualMemory.cpp
+     test_faultCatcher.cpp
      test_fileExt.cpp)
 
 set(ENV{XSTL_PATH} ../)

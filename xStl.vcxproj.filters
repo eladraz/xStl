@@ -180,6 +180,9 @@
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\winProcessSignals.cpp">
       <Filter>Source Files\os\winOS</Filter>
     </ClCompile>
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\winFaultCatcher.cpp">
+      <Filter>Source Files\os\winOS</Filter>
+    </ClCompile>
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\event.cpp">
       <Filter>Source Files\os\winOS</Filter>
     </ClCompile>
@@ -554,6 +557,9 @@
       <Filter>Header Files\os.h</Filter>
     </ClInclude>
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\processSignals.h">
+      <Filter>Header Files\os.h</Filter>
+    </ClInclude>
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\faultCatcher.h">
       <Filter>Header Files\os.h</Filter>
     </ClInclude>
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\filename.h">

@@ -225,6 +225,11 @@ int32 cPosixSignals::installCatcher(int32 signo, uint32 flags)
     {
         return -EINVAL;
     }
+    // Synchronous faults belong to cFaultCatcher, which owns their dispositions
+    if (signo == SIGSEGV || signo == SIGBUS || signo == SIGILL || signo == SIGFPE)
+    {
+        return -EINVAL;
+    }
     initState();
     struct sigaction action;
     memset(&action, 0, sizeof(action));

@@ -61,6 +61,7 @@ xstl_tests_SOURCES = test_compression.cpp \
                      test_posixSignals.cpp \
                      test_linuxFutex.cpp \
                      test_virtualMemory.cpp \
+                     test_faultCatcher.cpp \
                      test_fileExt.cpp
 
 

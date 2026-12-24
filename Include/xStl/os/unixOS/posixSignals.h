@@ -61,6 +61,14 @@
  *    there are no real-time signals). Other numbers give -EINVAL. Bits above
  *    the last valid signal in a set are ignored.
  *
+ *    Signal ownership is split three ways. Requests from outside (SIGINT,
+ *    SIGTERM, SIGHUP) go to cProcessSignals. Asynchronous signals that only
+ *    set bits go to this class. Synchronous faults (SIGSEGV, SIGBUS, SIGILL,
+ *    SIGFPE) belong to cFaultCatcher, which runs a callback in the faulting
+ *    context and may resume it; installCatcher() returns -EINVAL for them, so
+ *    a bit-setting catcher cannot re-fault forever on the instruction that
+ *    raised the signal.
+ *
  *    Per-thread state on macOS: the thread-local slot is a pthread key, not a
  *    __thread variable, because a first __thread access can allocate and the
  *    handler must not. The key is read with pthread_getspecific in the handler,
@@ -130,8 +138,9 @@ public:
      *    FLAG_RESTART or 0. SA_SIGINFO is always set, and the handler's mask
      *    blocks every signal while it runs.
      *
-     * @return 0, -EINVAL for a number outside 1 to MAX_SIGNAL, or another
-     *    -errno.
+     * @return 0, -EINVAL for a number outside 1 to MAX_SIGNAL or for
+     *    SIGSEGV, SIGBUS, SIGILL and SIGFPE (see the ownership note above),
+     *    or another -errno. A rejected call leaves the disposition unchanged.
      */
     static int32 installCatcher(int32 signo, uint32 flags);
 

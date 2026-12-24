@@ -495,6 +495,18 @@ public:
         TESTS_ASSERT(cPosixSignals::installCatcher(0, 0) == -EINVAL);
         TESTS_ASSERT(cPosixSignals::installCatcher(cPosixSignals::MAX_SIGNAL + 1, 0)
                      == -EINVAL);
+        // Synchronous faults belong to cFaultCatcher: the call is refused and
+        // the disposition is left as it was.
+        const int32 faults[] = { SIGSEGV, SIGBUS, SIGILL, SIGFPE };
+        for (uint32 i = 0; i < sizeof(faults) / sizeof(faults[0]); i++)
+        {
+            struct sigaction before, after;
+            TESTS_ASSERT(sigaction(faults[i], NULL, &before) == 0);
+            TESTS_ASSERT(cPosixSignals::installCatcher(faults[i], 0) == -EINVAL);
+            TESTS_ASSERT(sigaction(faults[i], NULL, &after) == 0);
+            TESTS_ASSERT(after.sa_handler == before.sa_handler);
+            TESTS_ASSERT(after.sa_flags == before.sa_flags);
+        }
         TESTS_ASSERT(cPosixProcess::setDisposition(SIGKILL,
                                                    cPosixProcess::DISPOSITION_DEFAULT)
                      == -EINVAL);

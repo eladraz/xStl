@@ -315,6 +315,10 @@
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Kernel Debug|Win32'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Kernel Release|Win32'">true</ExcludedFromBuild>
     </ClCompile>
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\winFaultCatcher.cpp">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Kernel Debug|Win32'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Kernel Release|Win32'">true</ExcludedFromBuild>
+    </ClCompile>
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\event.cpp">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Kernel Debug|Win32'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Kernel Release|Win32'">true</ExcludedFromBuild>
@@ -551,6 +555,7 @@
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\posixProcess.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\dynamicLibrary.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\processSignals.h" />
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\faultCatcher.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\serialPort.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\streamMemoryAccesser.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\thread.h" />

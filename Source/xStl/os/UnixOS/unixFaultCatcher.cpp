@@ -1,0 +1,297 @@
+/*
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ *
+ * Redistributions of source code must retain the above copyright notice,
+ * this list of conditions and the following disclaimer.
+ *
+ * Redistributions in binary form must reproduce the above copyright notice,
+ * this list of conditions and the following disclaimer in the documentation
+ * and/or other materials provided with the distribution.
+ *
+ * Neither the name of the Integrity Project nor the names of its contributors
+ * may be used to endorse or promote products derived from this software
+ * without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE
+ */
+
+/*
+ * unixFaultCatcher.cpp
+ *
+ * UNIX implementation of cFaultCatcher, on sigaction and an alternate stack.
+ *
+ * Author: Elad Raz <e@eladraz.com>
+ */
+
+// System headers come before xStl/types.h, which defines the 'uint' macro.
+#include <errno.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdint.h>
+#include <string.h>
+#include <sys/ucontext.h>
+
+#include "xStl/types.h"
+#include "xStl/exceptions.h"
+#include "xStl/except/exception.h"
+#include "xStl/os/virtualMemory.h"
+#include "xStl/os/faultCatcher.h"
+
+#if defined(XSTL_LINUX)
+
+namespace {
+
+// The fault signals, in the order of the FAULT_KIND_* values.
+const int g_faultSignals[] = { SIGSEGV, SIGBUS, SIGILL, SIGFPE };
+const int g_faultCount = (int)(sizeof(g_faultSignals) / sizeof(g_faultSignals[0]));
+const uint64 g_altStackSize = 64 * 1024;
+
+// The callback, replaced by install() under g_lock and read by the handler.
+volatile FaultHandler g_handler = NULL;
+void* volatile g_context = NULL;
+
+// The dispositions from before the first install(), restored by uninstall().
+struct sigaction g_previous[g_faultCount];
+// The disposition that arms every fault signal. Built by the first install()
+// and read by the handler, which re-arms a signal with sigaction() alone.
+struct sigaction g_armed;
+bool g_installed = false;
+pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+
+// Each thread's alternate stack: a cVirtualMemory whose lowest page is a guard.
+pthread_key_t g_altKey;
+pthread_once_t g_altOnce = PTHREAD_ONCE_INIT;
+
+// Key destructor. Disables the stack before it is released, so that no fault
+// during thread exit runs on memory being freed.
+void releaseAltStack(void* value)
+{
+    stack_t disable;
+    memset(&disable, 0, sizeof(disable));
+    disable.ss_flags = SS_DISABLE;
+    sigaltstack(&disable, NULL);
+    delete static_cast<cVirtualMemory*>(value);
+}
+
+void createAltKey()
+{
+    pthread_key_create(&g_altKey, releaseAltStack);
+}
+
+// The program counter from the signal context: REG_RIP on Linux x86-64,
+// uc_mcontext.pc on Linux arm64, and the Darwin __ss state (uc_mcontext is a
+// pointer there). Other CPUs give 0.
+uint64 readPc(const void* context)
+{
+    if (context == NULL)
+    {
+        return 0;
+    }
+    const ucontext_t* uc = static_cast<const ucontext_t*>(context);
+#if defined(__linux__) && defined(__x86_64__)
+    return (uint64)uc->uc_mcontext.gregs[REG_RIP];
+#elif defined(__linux__) && defined(__aarch64__)
+    return (uint64)uc->uc_mcontext.pc;
+#elif defined(__APPLE__) && defined(__x86_64__)
+    return (uint64)uc->uc_mcontext->__ss.__rip;
+#elif defined(__APPLE__) && defined(__aarch64__)
+    return (uint64)uc->uc_mcontext->__ss.__pc;
+#else
+    (void)uc;
+    return 0;
+#endif
+}
+
+// True when si_code says that a program sent the signal (kill, tkill, a queue
+// or a timer) instead of the hardware raising it. Linux reports these with
+// codes <= 0; Darwin reports them with SI_USER and its relatives, which are
+// 0x10001 and above, while its hardware codes are small positive numbers.
+bool isSentSignal(const siginfo_t* info)
+{
+    return info->si_code <= 0 || info->si_code >= 0x10000;
+}
+
+// The data address. si_addr is the instruction for SIGILL and SIGFPE, and it
+// is meaningless for a signal a program sent, so only hardware SIGSEGV and
+// SIGBUS report it.
+uint64 readAddress(int signo, const siginfo_t* info)
+{
+    if (info == NULL || isSentSignal(info) || (signo != SIGSEGV && signo != SIGBUS))
+    {
+        return 0;
+    }
+    return (uint64)(uintptr_t)info->si_addr;
+}
+
+// The FAULT_KIND_* of a fault signal: its index in g_faultSignals.
+uint8 kindForSignal(int signo)
+{
+    for (int i = 0; i < g_faultCount; i++)
+    {
+        if (g_faultSignals[i] == signo)
+        {
+            return (uint8)i;
+        }
+    }
+    return FAULT_KIND_SEGV;
+}
+
+// Async-signal-safe: loads, the callback, sigaction, signal, sigprocmask and
+// raise, with errno kept. SA_RESETHAND has already restored the default
+// disposition, so a fault inside the callback ends the process. A repaired
+// fault re-arms the handler. Any other fault takes the default action, which
+// ends the process: SIG_DFL is set, the signal is unblocked (it is blocked
+// while this handler runs), and the signal is raised again.
+void faultTrampoline(int signo, siginfo_t* info, void* context)
+{
+    int savedErrno = errno;
+    FaultHandler handler = g_handler;
+    bool repaired = false;
+    if (handler != NULL)
+    {
+        sFault fault;
+        fault.signo = signo;
+        fault.kind = kindForSignal(signo);
+        fault.pc = readPc(context);
+        fault.address = readAddress(signo, info);
+        fault.code = (info != NULL) ? (uint32)info->si_code : 0;
+        repaired = handler(fault, g_context);
+    }
+    if (repaired)
+    {
+        sigaction(signo, &g_armed, NULL);
+    }
+    else
+    {
+        signal(signo, SIG_DFL);
+        sigset_t unblock;
+        sigemptyset(&unblock);
+        sigaddset(&unblock, signo);
+        sigprocmask(SIG_UNBLOCK, &unblock, NULL);
+        raise(signo);
+    }
+    errno = savedErrno;
+}
+
+// Gives the calling thread its alternate stack, once. Returns 0 or -errno.
+int32 setAltStack()
+{
+    pthread_once(&g_altOnce, createAltKey);
+    if (pthread_getspecific(g_altKey) != NULL)
+    {
+        return 0;
+    }
+    const uint64 pageSize = cVirtualMemory::getPageSize();
+    cVirtualMemory* stack = NULL;
+    XSTL_TRY
+    {
+        stack = new cVirtualMemory(g_altStackSize + pageSize);
+        stack->protectNoAccess(0, pageSize);
+    }
+    XSTL_CATCH(cException&)
+    {
+        delete stack;
+        return -ENOMEM;
+    }
+    if (pthread_setspecific(g_altKey, stack) != 0)
+    {
+        delete stack;
+        return -ENOMEM;
+    }
+    stack_t altStack;
+    memset(&altStack, 0, sizeof(altStack));
+    altStack.ss_sp = stack->getBase() + pageSize;
+    altStack.ss_size = (size_t)(stack->getSize() - pageSize);
+    if (sigaltstack(&altStack, NULL) != 0)
+    {
+        int32 rc = -errno;
+        pthread_setspecific(g_altKey, NULL);
+        delete stack;
+        return rc;
+    }
+    return 0;
+}
+
+} // namespace
+
+int32 cFaultCatcher::install(FaultHandler handler, void* context)
+{
+    if (handler == NULL)
+    {
+        return -EINVAL;
+    }
+    int32 rc = setAltStack();
+    if (rc != 0)
+    {
+        return rc;
+    }
+
+    pthread_mutex_lock(&g_lock);
+    if (!g_installed)
+    {
+        memset(&g_armed, 0, sizeof(g_armed));
+        g_armed.sa_sigaction = faultTrampoline;
+        sigemptyset(&g_armed.sa_mask);
+        g_armed.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND;
+    }
+    // The first install saves the original dispositions. Later calls re-arm
+    // them, which is needed after a fault has reset them to the default.
+    for (int i = 0; i < g_faultCount; i++)
+    {
+        if (sigaction(g_faultSignals[i], &g_armed, g_installed ? NULL : &g_previous[i]) != 0)
+        {
+            rc = -errno;
+            if (!g_installed)
+            {
+                for (int j = 0; j < i; j++)
+                {
+                    sigaction(g_faultSignals[j], &g_previous[j], NULL);
+                }
+            }
+            pthread_mutex_unlock(&g_lock);
+            return rc;
+        }
+    }
+    g_installed = true;
+    g_context = context;
+    g_handler = handler;
+    pthread_mutex_unlock(&g_lock);
+    return 0;
+}
+
+int32 cFaultCatcher::installOnThisThread()
+{
+    return setAltStack();
+}
+
+void cFaultCatcher::uninstall()
+{
+    pthread_mutex_lock(&g_lock);
+    g_handler = NULL;
+    g_context = NULL;
+    if (g_installed)
+    {
+        for (int i = 0; i < g_faultCount; i++)
+        {
+            sigaction(g_faultSignals[i], &g_previous[i], NULL);
+        }
+        g_installed = false;
+    }
+    pthread_mutex_unlock(&g_lock);
+}
+
+#endif // XSTL_LINUX
