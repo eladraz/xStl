@@ -68,7 +68,7 @@ public:
         TESTS_ASSERT_EQUAL(v32, 4123659995u);
         TESTS_ASSERT_EQUAL(v64, 9981545732273789042ull);
 
-        // reforge TestGuestHeap seeds (values from the C++ standard library's mt19937[_64]).
+        // Reference seeds (values from the C++ standard library's mt19937[_64]).
         const uint64 a32[5] = { 2827249447ull, 218293535ull, 3220741841ull,
                                 3738213998ull, 48632400ull };
         cMersenneTwister32 g32(20261119u);

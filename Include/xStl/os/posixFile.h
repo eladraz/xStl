@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -33,7 +33,7 @@
  * @file posixFile.h
  *
  * Thin POSIX file-descriptor services (read, write, open, pipes, fcntl,
- * ioctl, poll, fallocate, fadvise, flock, fchmod, fchown). Used by the Linux system call layer of reforge.
+ * ioctl, poll, fallocate, fadvise, flock, fchmod, fchown).
  *
  * Every function returns a value >= 0 on success or -errno on failure (the
  * host errno, unchanged). No function throws on an OS error. EINTR is not
