@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -43,6 +43,10 @@
  *  - On UNIX, a range made by mapShared is shared with a forked child (the
  *    child writes, the parent sees the byte after waitpid), and resetPrivate
  *    reads back as zero.
+ *  - protectExecute makes a page with a x86-64 "mov eax, imm32; ret" routine
+ *    callable, and rejects the same bad ranges as protect. Runs on x86-64 only.
+ *  - reserveAt places a region at a free address, returns NULL for an address
+ *    that is already reserved, and rejects misaligned or empty requests.
  */
 
 // System headers come first: xStl/types.h defines the 'uint' macro, which
@@ -282,6 +286,82 @@ public:
     }
 #endif
 
+    // protectExecute: a page holding "mov eax, imm32; ret" is written while
+    // read-write, sealed with protectExecute, and called through a pointer.
+    void test_protectExecute()
+    {
+        uint64 pageSize = cVirtualMemory::getPageSize();
+        cVirtualMemory mem(2 * pageSize);
+
+#if defined(__x86_64__) || defined(_M_X64)
+        const uint32 result = 1234567;
+        uint8* code = mem.getBase() + pageSize;
+        code[0] = 0xb8;  // mov eax, imm32
+        code[1] = (uint8)(result);
+        code[2] = (uint8)(result >> 8);
+        code[3] = (uint8)(result >> 16);
+        code[4] = (uint8)(result >> 24);
+        code[5] = 0xc3;  // ret
+
+        mem.protectExecute(pageSize, pageSize);
+        int (*routine)(void) = (int (*)(void))(void*)code;
+        TESTS_ASSERT_EQUAL(routine(), (int)result);
+#endif
+
+        // Argument validation, as for protect
+        TESTS_EXCEPTION(mem.protectExecute(1, pageSize));
+        TESTS_EXCEPTION(mem.protectExecute(0, pageSize + 1));
+        TESTS_EXCEPTION(mem.protectExecute(0, 0));
+        TESTS_EXCEPTION(mem.protectExecute(pageSize, 2 * pageSize));
+        TESTS_EXCEPTION(mem.protectExecute(3 * pageSize, pageSize));
+    }
+
+    // reserveAt: a free address is taken exactly, a taken one gives NULL
+    void test_reserveAt()
+    {
+        uint64 pageSize = cVirtualMemory::getPageSize();
+
+        // Find a free address: reserve normally, remember the base, release
+        uint8* freeBase = NULL;
+        {
+            cVirtualMemory probe(4 * pageSize);
+            freeBase = probe.getBase();
+        }
+
+        cVirtualMemory* placed = cVirtualMemory::reserveAt((uint64)(size_t)freeBase, 3 * pageSize + 1);
+        TESTS_ASSERT(placed != NULL);
+        TESTS_ASSERT(placed->getBase() == freeBase);
+        TESTS_ASSERT_EQUAL(placed->getSize(), 4 * pageSize);
+
+        // The region is read-write, zero-filled and usable like any other
+        TESTS_ASSERT_EQUAL(placed->getBase()[4 * pageSize - 1], 0);
+        placed->getBase()[4 * pageSize - 1] = 0x99;
+        TESTS_ASSERT_EQUAL(placed->getBase()[4 * pageSize - 1], 0x99);
+
+        // Any overlap with the reserved region is refused, without an exception
+        TESTS_ASSERT(cVirtualMemory::reserveAt((uint64)(size_t)freeBase, pageSize) == NULL);
+#if defined(_WIN32)
+        // Windows places regions on 64 KiB boundaries: a page-aligned address inside the
+        // reserved region is not one, and is an argument error
+        TESTS_EXCEPTION(cVirtualMemory::reserveAt((uint64)(size_t)(freeBase + pageSize), pageSize));
+        TESTS_EXCEPTION(cVirtualMemory::reserveAt((uint64)(size_t)(freeBase + 3 * pageSize), 2 * pageSize));
+#else
+        TESTS_ASSERT(cVirtualMemory::reserveAt((uint64)(size_t)(freeBase + pageSize), pageSize) == NULL);
+        TESTS_ASSERT(cVirtualMemory::reserveAt((uint64)(size_t)(freeBase + 3 * pageSize), 2 * pageSize) == NULL);
+#endif
+
+        // Released memory is free again
+        delete placed;
+        placed = cVirtualMemory::reserveAt((uint64)(size_t)freeBase, pageSize);
+        TESTS_ASSERT(placed != NULL);
+        TESTS_ASSERT(placed->getBase() == freeBase);
+        delete placed;
+
+        // Bad arguments throw
+        TESTS_EXCEPTION(cVirtualMemory::reserveAt((uint64)(size_t)freeBase + 1, pageSize));
+        TESTS_EXCEPTION(cVirtualMemory::reserveAt((uint64)(size_t)freeBase, 0));
+    }
+
     // Perform the test
     virtual void test()
     {
@@ -290,6 +370,8 @@ public:
         test_protectNoAccess();
         test_protect();
         test_sharedArguments();
+        test_protectExecute();
+        test_reserveAt();
 #if defined(XSTL_LINUX)
         test_sharedAcrossFork();
         test_mapFile();

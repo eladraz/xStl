@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -59,23 +59,24 @@
     #define MAP_ANONYMOUS MAP_ANON
 #endif
 
+// Validates a requested size and rounds it up to a page multiple. Throws for
+// zero and for a size that would overflow when rounded.
+static uint64 roundSize(uint64 size)
+{
+    const uint64 pageSize = cVirtualMemory::getPageSize();
+    if (size == 0 || size > ((uint64)-1) - (pageSize - 1))
+    {
+        XSTL_THROW(cException, EXCEPTION_OUT_OF_RANGE);
+    }
+    return ((size + pageSize - 1) / pageSize) * pageSize;
+}
+
 
 cVirtualMemory::cVirtualMemory(uint64 size) :
     m_base(NULL),
     m_size(0)
 {
-    const uint64 pageSize = getPageSize();
-    if (size == 0)
-    {
-        XSTL_THROW(cException, EXCEPTION_OUT_OF_RANGE);
-    }
-
-    // Round up to a page multiple without overflowing
-    if (size > ((uint64)-1) - (pageSize - 1))
-    {
-        XSTL_THROW(cException, EXCEPTION_OUT_OF_RANGE);
-    }
-    const uint64 rounded = ((size + pageSize - 1) / pageSize) * pageSize;
+    const uint64 rounded = roundSize(size);
 
     // Anonymous mappings are zero-filled, and their pages are only backed by
     // physical memory once they are touched.
@@ -95,10 +96,56 @@ cVirtualMemory::cVirtualMemory(uint64 size) :
     m_size = rounded;
 }
 
+cVirtualMemory::cVirtualMemory(uint8* base, uint64 size) :
+    m_base(base),
+    m_size(size)
+{
+}
+
 cVirtualMemory::~cVirtualMemory()
 {
     if (m_base != NULL)
         munmap(m_base, (size_t)m_size);
+}
+
+cVirtualMemory* cVirtualMemory::reserveAt(uint64 address, uint64 size)
+{
+    const uint64 pageSize = getPageSize();
+    const uint64 rounded = roundSize(size);
+
+    if ((address % pageSize) != 0)
+    {
+        XSTL_THROW(cException, EXCEPTION_FAILED);
+    }
+    if ((size_t)address != address || rounded > ((uint64)-1) - address)
+    {
+        XSTL_THROW(cException, EXCEPTION_OUT_OF_RANGE);
+    }
+
+    // MAP_FIXED_NOREPLACE fails with EEXIST when the range is taken. Kernels
+    // without the flag treat the address as a hint, so the result is compared
+    // with the request in every case.
+    int flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE;
+#if defined(MAP_FIXED_NOREPLACE)
+    flags |= MAP_FIXED_NOREPLACE;
+#endif
+    void* requested = (void*)(size_t)address;
+    void* mem = mmap(requested,
+                     (size_t)rounded,
+                     PROT_READ | PROT_WRITE,
+                     flags,
+                     -1,
+                     0);
+    if (mem == MAP_FAILED)
+        return NULL;
+    if (mem != requested)
+    {
+        // The range was taken and the kernel placed the mapping elsewhere
+        munmap(mem, (size_t)rounded);
+        return NULL;
+    }
+
+    return new cVirtualMemory((uint8*)mem, rounded);
 }
 
 uint8* cVirtualMemory::getBase() const
@@ -122,7 +169,8 @@ void cVirtualMemory::protectNoAccess(uint64 offset, uint64 length)
     }
 }
 
-// Map the rwx request onto host protection flags. Execute is never granted.
+// Map the rw request onto host protection flags. Execute is never granted
+// here; protectExecute() is the only way to make a range executable.
 // PROT_WRITE implies PROT_READ, which the host requires for writable pages.
 static int getHostProtection(bool read, bool write)
 {
@@ -142,6 +190,29 @@ void cVirtualMemory::protect(uint64 offset, uint64 length, bool read, bool write
         cString msg = cOS::getLastErrorString();
         XSTL_THROW(cException, msg.getBuffer());
     }
+}
+
+// macOS hardened runtime: a process with the runtime enabled may change a
+// mapping from read-write to executable only when the mapping was created with
+// MAP_JIT (and the allow-jit entitlement is granted). reserve() and
+// reserveAt() do not pass MAP_JIT, so protectExecute() fails there and throws.
+// A process that needs executable pages under the hardened runtime must make
+// its region with MAP_JIT, which this class does not do.
+void cVirtualMemory::protectExecute(uint64 offset, uint64 length)
+{
+    checkRange(offset, length);
+
+    // Read and execute, never write: the range is never writable and executable
+    if (mprotect(m_base + offset, (size_t)length, PROT_READ | PROT_EXEC) != 0)
+    {
+        cString msg = cOS::getLastErrorString();
+        XSTL_THROW(cException, msg.getBuffer());
+    }
+#if defined(__aarch64__)
+    // arm64 does not keep the instruction cache coherent with data writes, so
+    // code written before the seal must be flushed before it runs.
+    __builtin___clear_cache((char*)(m_base + offset), (char*)(m_base + offset + length));
+#endif
 }
 
 int cVirtualMemory::mapFile(uint64 offset,

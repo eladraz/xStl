@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -52,23 +52,28 @@
 
 #include <windows.h>
 
+// VirtualAlloc places a region at a multiple of the allocation granularity,
+// which is 64 KiB on every Windows version this library supports.
+static const uint64 g_allocationGranularity = 64 * 1024;
+
+// Validates a requested size and rounds it up to a page multiple. Throws for
+// zero and for a size that would overflow when rounded.
+static uint64 roundSize(uint64 size)
+{
+    const uint64 pageSize = cVirtualMemory::getPageSize();
+    if (size == 0 || size > ((uint64)-1) - (pageSize - 1))
+    {
+        XSTL_THROW(cException, EXCEPTION_OUT_OF_RANGE);
+    }
+    return ((size + pageSize - 1) / pageSize) * pageSize;
+}
+
 
 cVirtualMemory::cVirtualMemory(uint64 size) :
     m_base(NULL),
     m_size(0)
 {
-    const uint64 pageSize = getPageSize();
-    if (size == 0)
-    {
-        XSTL_THROW(cException, EXCEPTION_OUT_OF_RANGE);
-    }
-
-    // Round up to a page multiple without overflowing
-    if (size > ((uint64)-1) - (pageSize - 1))
-    {
-        XSTL_THROW(cException, EXCEPTION_OUT_OF_RANGE);
-    }
-    const uint64 rounded = ((size + pageSize - 1) / pageSize) * pageSize;
+    const uint64 rounded = roundSize(size);
 
     // Committed pages are zero-filled and backed by physical memory on first
     // touch, so the reservation itself is cheap.
@@ -86,12 +91,56 @@ cVirtualMemory::cVirtualMemory(uint64 size) :
     m_size = rounded;
 }
 
+cVirtualMemory::cVirtualMemory(uint8* base, uint64 size) :
+    m_base(base),
+    m_size(size)
+{
+}
+
 cVirtualMemory::~cVirtualMemory()
 {
     // MEM_RELEASE requires the base address of the whole reservation and a
     // size of zero.
     if (m_base != NULL)
         VirtualFree(m_base, 0, MEM_RELEASE);
+}
+
+cVirtualMemory* cVirtualMemory::reserveAt(uint64 address, uint64 size)
+{
+    const uint64 pageSize = getPageSize();
+    const uint64 rounded = roundSize(size);
+
+    if ((address % pageSize) != 0)
+    {
+        XSTL_THROW(cException, EXCEPTION_FAILED);
+    }
+    // A page-aligned address that is not on a 64 KiB boundary is refused here,
+    // rather than letting VirtualAlloc return NULL for it.
+    if ((address % g_allocationGranularity) != 0)
+    {
+        XSTL_THROW(cException, EXCEPTION_FAILED);
+    }
+    if ((SIZE_T)address != address || rounded > ((uint64)-1) - address)
+    {
+        XSTL_THROW(cException, EXCEPTION_OUT_OF_RANGE);
+    }
+
+    // VirtualAlloc returns NULL when the range is taken. The result is still
+    // compared with the request, and a region that landed elsewhere is freed.
+    LPVOID requested = (LPVOID)(SIZE_T)address;
+    LPVOID mem = VirtualAlloc(requested,
+                              (SIZE_T)rounded,
+                              MEM_RESERVE | MEM_COMMIT,
+                              PAGE_READWRITE);
+    if (mem == NULL)
+        return NULL;
+    if (mem != requested)
+    {
+        VirtualFree(mem, 0, MEM_RELEASE);
+        return NULL;
+    }
+
+    return new cVirtualMemory((uint8*)mem, rounded);
 }
 
 uint8* cVirtualMemory::getBase() const
@@ -130,7 +179,8 @@ void cVirtualMemory::protect(uint64 offset, uint64 length, bool read, bool write
 {
     checkRange(offset, length);
 
-    // Execute is never granted. Write implies read.
+    // Execute is never granted here; protectExecute() is the only way to make
+    // a range executable. Write implies read.
     DWORD newProtect = PAGE_NOACCESS;
     if (write)
         newProtect = PAGE_READWRITE;
@@ -139,6 +189,26 @@ void cVirtualMemory::protect(uint64 offset, uint64 length, bool read, bool write
 
     DWORD oldProtect = 0;
     if (!VirtualProtect(m_base + offset, (SIZE_T)length, newProtect, &oldProtect))
+    {
+        cString msg = cOS::getLastErrorString();
+        XSTL_THROW(cException, msg.getBuffer());
+    }
+}
+
+void cVirtualMemory::protectExecute(uint64 offset, uint64 length)
+{
+    checkRange(offset, length);
+
+    // Read and execute, never write: the range is never writable and executable
+    DWORD oldProtect = 0;
+    if (!VirtualProtect(m_base + offset, (SIZE_T)length, PAGE_EXECUTE_READ, &oldProtect))
+    {
+        cString msg = cOS::getLastErrorString();
+        XSTL_THROW(cException, msg.getBuffer());
+    }
+    // The code was written as data, so flush it from the instruction cache
+    // before any thread runs it.
+    if (!FlushInstructionCache(GetCurrentProcess(), m_base + offset, (SIZE_T)length))
     {
         cString msg = cOS::getLastErrorString();
         XSTL_THROW(cException, msg.getBuffer());

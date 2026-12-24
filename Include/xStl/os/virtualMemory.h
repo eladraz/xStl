@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -46,6 +46,15 @@
  *    a large reservation is cheap. Individual pages can later be made
  *    inaccessible, for example to create guard areas that trap on access.
  *
+ *    Execute permission is granted only per range, and only as read+execute
+ *    (protectExecute()). A range is never both writable and executable: no
+ *    call makes a page writable and executable at the same time, so there is
+ *    no RWX path. Code is written while the range is read-write, then made
+ *    executable and read-only.
+ *
+ *    A region can also be reserved at a fixed address (reserveAt()), for
+ *    images that must be loaded at their link address.
+ *
  * @author Elad Raz
  */
 #include "xStl/types.h"
@@ -71,6 +80,26 @@ public:
      * @brief Release the whole region.
      */
     ~cVirtualMemory();
+
+    /**
+     * @brief Reserve and commit a read-write region at a fixed address.
+     *
+     * @details The region starts exactly at @a address. Unlike the constructor,
+     *    an address that is already in use is not an error: the call returns
+     *    NULL and leaves the existing mappings alone. The returned object
+     *    behaves like one made by the constructor.
+     *
+     * @param address The required first byte. Must be a page multiple; on
+     *    Windows it must also be a multiple of 64 KiB, the allocation
+     *    granularity, and any other address is refused with an exception.
+     * @param size The requested size in bytes. Rounded up to a page multiple.
+     * @return The new region, to be deleted by the caller, or NULL if the
+     *    range could not be reserved at @a address.
+     * @throws cException if @a address is not page-aligned (or, on Windows,
+     *    64 KiB-aligned), @a size is zero, or the range wraps around the
+     *    address space.
+     */
+    static cVirtualMemory* reserveAt(uint64 address, uint64 size);
 
     /**
      * @brief Return the first byte of the region.
@@ -105,8 +134,8 @@ public:
      *
      * @details The range becomes no-access (neither flag), read-only (@a read
      *    only), or read-write (@a write, which implies read). Execute is never
-     *    granted. Unlike protectNoAccess(), this can make a range accessible
-     *    again, so a guard page can be reused.
+     *    granted here; protectExecute() grants it. Unlike protectNoAccess(),
+     *    this can make a range accessible again, so a guard page can be reused.
      *
      * @param offset The offset from getBase(). Must be a page multiple.
      * @param length The length in bytes. Must be a page multiple and non-zero.
@@ -116,6 +145,21 @@ public:
      *    not lie inside the region, or if the protection change failed.
      */
     void protect(uint64 offset, uint64 length, bool read, bool write);
+
+    /**
+     * @brief Make a page-aligned range of the region read-only and executable.
+     *
+     * @details The range becomes read+execute and is never writable. Code is
+     *    copied into the range while it is read-write, and this call then
+     *    seals it. Calling protect() on the range later restores write access
+     *    and removes execute permission again.
+     *
+     * @param offset The offset from getBase(). Must be a page multiple.
+     * @param length The length in bytes. Must be a page multiple and non-zero.
+     * @throws cException if the range is not page-aligned, is empty, or does
+     *    not lie inside the region, or if the protection change failed.
+     */
+    void protectExecute(uint64 offset, uint64 length);
 
     /**
      * @brief Map a file over a page-aligned range of the region (MAP_FIXED).
@@ -186,6 +230,14 @@ private:
     // Non-copyable
     cVirtualMemory(const cVirtualMemory&);
     cVirtualMemory& operator=(const cVirtualMemory&);
+
+    /**
+     * @brief Adopt a region that is already reserved (used by reserveAt()).
+     *
+     * @param base The first byte of the reserved region, page-aligned.
+     * @param size The size of the region in bytes, a page multiple.
+     */
+    cVirtualMemory(uint8* base, uint64 size);
 
     /**
      * @brief Validate a page-aligned range of the region.
