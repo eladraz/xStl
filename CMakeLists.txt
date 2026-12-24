@@ -164,6 +164,7 @@ if (UNIX)
 		Source/xStl/os/UnixOS/unixPoller.cpp
 		Source/xStl/os/UnixOS/unixDynamicLibrary.cpp
 		Source/xStl/os/UnixOS/unixProcessSignals.cpp
+		Source/xStl/os/UnixOS/unixPosixSignals.cpp
 		Source/xStl/os/UnixOS/unixThreadLocalPointer.cpp
 	)
 endif()

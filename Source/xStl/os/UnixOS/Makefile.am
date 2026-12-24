@@ -20,3 +20,4 @@ libxstl_unix_la_SOURCES += unixPosixProcess.cpp
 libxstl_unix_la_SOURCES += unixPoller.cpp
 libxstl_unix_la_SOURCES += unixDynamicLibrary.cpp
 libxstl_unix_la_SOURCES += unixProcessSignals.cpp
+libxstl_unix_la_SOURCES += unixPosixSignals.cpp

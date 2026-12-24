@@ -148,6 +148,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	target_sources(xstl_tests PRIVATE test_linuxFutex.cpp)
 endif()
 
+# POSIX signal tests: Linux and macOS only
+if(UNIX)
+	target_sources(xstl_tests PRIVATE test_posixSignals.cpp)
+endif()
+
 # Shared object opened by test_dynamicLibrary.cpp (the Unix tests use it; the
 # Windows tests use kernel32.dll). It lands next to the test binary, and the
 # test gets its path at build time.
