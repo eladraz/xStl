@@ -163,6 +163,7 @@ if (UNIX)
 		Source/xStl/os/UnixOS/unixPosixFile.cpp
 		Source/xStl/os/UnixOS/unixPoller.cpp
 		Source/xStl/os/UnixOS/unixDynamicLibrary.cpp
+		Source/xStl/os/UnixOS/unixProcessSignals.cpp
 		Source/xStl/os/UnixOS/unixThreadLocalPointer.cpp
 	)
 endif()
@@ -184,6 +185,7 @@ if (WIN32)
 		Source/xStl/os/WindowsOS/winPosixProcess.cpp
 		Source/xStl/os/WindowsOS/winPoller.cpp
 		Source/xStl/os/WindowsOS/winDynamicLibrary.cpp
+		Source/xStl/os/WindowsOS/winProcessSignals.cpp
 		Source/xStl/os/WindowsOS/winThreadLocalPointer.cpp
 		Source/xStl/os/WindowsOS/winPosixFile.cpp
 		Source/xStl/os/WindowsOS/windowsOS.cpp

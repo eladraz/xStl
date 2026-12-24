@@ -189,6 +189,7 @@
     <ClCompile Include="$(XSTL_PATH)\tests\test_pipe.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_pmac.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_poller.cpp" />
+    <ClCompile Include="$(XSTL_PATH)\tests\test_processSignals.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_dynamicLibrary.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_futex.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_prf.cpp" />
