@@ -24,3 +24,6 @@ TEMP.TMP
 # Doxygen output
 /docs/build/
 !/docs/Makefile
+
+# scratch output of local probe programs and logs
+scratch/
