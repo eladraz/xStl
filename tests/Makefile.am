@@ -50,6 +50,7 @@ xstl_tests_SOURCES = test_compression.cpp \
                      test_posixProcess.cpp \
                      test_posixFile.cpp \
                      test_socketUnix.cpp \
+                     test_poller.cpp \
                      test_virtualMemory.cpp \
                      test_fileExt.cpp
 

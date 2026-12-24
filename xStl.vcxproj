@@ -513,6 +513,7 @@
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\event.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\file.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\posixFile.h" />
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\poller.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\fileException.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\filename.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\fragmentsDescriptor.h" />

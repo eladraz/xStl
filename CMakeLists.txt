@@ -158,6 +158,7 @@ if (UNIX)
 		Source/xStl/os/UnixOS/unixPosixPath.cpp
 		Source/xStl/os/UnixOS/unixPosixProcess.cpp
 		Source/xStl/os/UnixOS/unixPosixFile.cpp
+		Source/xStl/os/UnixOS/unixPoller.cpp
 	)
 endif()
 if (WIN32)

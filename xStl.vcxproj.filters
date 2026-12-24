@@ -511,6 +511,9 @@
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\posixFile.h">
       <Filter>Header Files\os.h</Filter>
     </ClInclude>
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\poller.h">
+      <Filter>Header Files\os.h</Filter>
+    </ClInclude>
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\posixPath.h">
       <Filter>Header Files\os.h</Filter>
     </ClInclude>
