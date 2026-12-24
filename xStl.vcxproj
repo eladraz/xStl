@@ -298,6 +298,10 @@
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\ThreadedClass.cpp" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\threadUnsafeMemoryAccesser.cpp" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\virtualMemoryAccesser.cpp" />
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\winFutex.cpp">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Kernel Debug|Win32'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Kernel Release|Win32'">true</ExcludedFromBuild>
+    </ClCompile>
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\event.cpp">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Kernel Debug|Win32'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Kernel Release|Win32'">true</ExcludedFromBuild>
@@ -515,6 +519,7 @@
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\data\wildcardMatcher.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\directoryFormatParser.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\event.h" />
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\futex.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\file.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\posixFile.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\poller.h" />

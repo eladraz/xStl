@@ -88,6 +88,7 @@ add_executable(xstl_tests
      test_posixFile.cpp
      test_socketUnix.cpp
      test_poller.cpp
+     test_futex.cpp
      test_virtualMemory.cpp
      test_fileExt.cpp)
 
@@ -117,8 +118,8 @@ if(NOT LIBXSTLCM)
 	                              ${LIBXSTL_UNIX})
 endif()
 if (WIN32)
-	# Sockets, as in xStlTests.vcxproj (after xStl, for GNU ld)
-	target_link_libraries(xstl_tests ws2_32)
+	# Sockets and WaitOnAddress (cFutex), as in xStlTests.vcxproj (after xStl, for GNU ld)
+	target_link_libraries(xstl_tests ws2_32 synchronization)
 endif()
 
 
@@ -136,3 +137,8 @@ add_definitions(-D_UNICODE)
 
 target_compile_features(xstl_tests PRIVATE cxx_auto_type)
 target_compile_features(xstl_tests PRIVATE cxx_range_for)
+
+# The raw Linux futex calls are tested on Linux only
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+	target_sources(xstl_tests PRIVATE test_linuxFutex.cpp)
+endif()

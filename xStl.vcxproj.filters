@@ -165,6 +165,9 @@
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\virtualMemoryAccesser.cpp">
       <Filter>Source Files\os</Filter>
     </ClCompile>
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\winFutex.cpp">
+      <Filter>Source Files\os\winOS</Filter>
+    </ClCompile>
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\event.cpp">
       <Filter>Source Files\os\winOS</Filter>
     </ClCompile>
@@ -503,6 +506,9 @@
       <Filter>Header Files\os.h</Filter>
     </ClInclude>
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\event.h">
+      <Filter>Header Files\os.h</Filter>
+    </ClInclude>
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\futex.h">
       <Filter>Header Files\os.h</Filter>
     </ClInclude>
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\file.h">

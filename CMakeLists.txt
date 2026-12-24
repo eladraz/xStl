@@ -151,6 +151,8 @@ if (UNIX)
 		Source/xStl/os/UnixOS/unixFilename.cpp
 		Source/xStl/os/UnixOS/unixOSRand.cpp
 		Source/xStl/os/UnixOS/unixThread.cpp
+		Source/xStl/os/UnixOS/unixFutex.cpp
+		Source/xStl/os/UnixOS/linuxFutex.cpp
 		Source/xStl/os/UnixOS/unixOS.cpp
 		Source/xStl/os/UnixOS/unixMutex.cpp
 		Source/xStl/os/UnixOS/unixEvent.cpp
@@ -167,6 +169,7 @@ if (WIN32)
 	add_definitions(-DUNICODE)
 	list(APPEND XSTL_LIB_FILES
 		Source/xStl/os/WindowsOS/event.cpp
+		Source/xStl/os/WindowsOS/winFutex.cpp
 		Source/xStl/os/WindowsOS/mutex.cpp
 		Source/xStl/os/WindowsOS/osExcept.cpp
 		Source/xStl/os/WindowsOS/winFile.cpp

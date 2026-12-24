@@ -88,7 +88,7 @@
       <PreprocessToFile>false</PreprocessToFile>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>WS2_32.LIB;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>WS2_32.LIB;Synchronization.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <OutputFile>$(OutDir)xStlTests.exe</OutputFile>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <ProgramDatabaseFile>$(OutDir)xStlTests.pdb</ProgramDatabaseFile>
@@ -111,7 +111,7 @@
       <PreprocessToFile>false</PreprocessToFile>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>WS2_32.LIB;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>WS2_32.LIB;Synchronization.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <OutputFile>$(OutDir)xStlTests.exe</OutputFile>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <ProgramDatabaseFile>$(OutDir)xStlTests.pdb</ProgramDatabaseFile>
@@ -135,7 +135,7 @@
       <DisableSpecificWarnings>4505</DisableSpecificWarnings>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>WS2_32.LIB;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>WS2_32.LIB;Synchronization.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <OutputFile>$(OutDir)xStlTests.exe</OutputFile>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <SubSystem>Console</SubSystem>
@@ -161,7 +161,7 @@
       <DisableSpecificWarnings>4505</DisableSpecificWarnings>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>WS2_32.LIB;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>WS2_32.LIB;Synchronization.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <OutputFile>$(OutDir)xStlTests.exe</OutputFile>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <SubSystem>Console</SubSystem>
@@ -188,6 +188,7 @@
     <ClCompile Include="$(XSTL_PATH)\tests\test_pipe.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_pmac.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_poller.cpp" />
+    <ClCompile Include="$(XSTL_PATH)\tests\test_futex.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_prf.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_random.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_rle.cpp" />
