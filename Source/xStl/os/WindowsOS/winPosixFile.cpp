@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -107,6 +107,11 @@ int64 cPosixFile::dup3(int oldFd, int newFd, int flags)
 }
 
 int64 cPosixFile::pipe2(int fds[2], int flags)
+{
+    POSIX_FILE_UNSUPPORTED();
+}
+
+int64 cPosixFile::eventfd(uint32 initval, int flags)
 {
     POSIX_FILE_UNSUPPORTED();
 }

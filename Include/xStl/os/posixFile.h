@@ -116,6 +116,13 @@ public:
     static int64 pipe2(int fds[2], int flags);
 
     /**
+     * @brief eventfd(2): a file descriptor holding a 64-bit counter that starts
+     *    at 'initval'. 'flags' are the host EFD_SEMAPHORE, EFD_NONBLOCK and
+     *    EFD_CLOEXEC bits. Returns the new fd. Linux only: -ENOSYS elsewhere.
+     */
+    static int64 eventfd(uint32 initval, int flags);
+
+    /**
      * @brief fcntl(2) for commands taking an integer argument (F_GETFD,
      *    F_SETFD, F_GETFL, F_SETFL, F_DUPFD, ...). 'arg' is truncated to int.
      */

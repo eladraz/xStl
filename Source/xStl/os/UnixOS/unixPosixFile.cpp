@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -43,6 +43,9 @@
 #include <sys/uio.h>
 #include <sys/ioctl.h>
 #include <fcntl.h>
+#ifdef __linux__
+#include <sys/eventfd.h>
+#endif
 #include <unistd.h>
 #include <poll.h>
 #include <sys/file.h>
@@ -154,6 +157,16 @@ int64 cPosixFile::pipe2(int fds[2], int flags)
     return posixResult(::pipe2(fds, flags));
 #else
     (void)fds; (void)flags;
+    return -(int64)ENOSYS;
+#endif
+}
+
+int64 cPosixFile::eventfd(uint32 initval, int flags)
+{
+#ifdef __linux__
+    return posixResult(::eventfd(initval, flags));
+#else
+    (void)initval; (void)flags;
     return -(int64)ENOSYS;
 #endif
 }

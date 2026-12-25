@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -56,6 +56,9 @@
 #include <poll.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#if defined(__linux__)
+#include <sys/eventfd.h>
+#endif
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -153,6 +156,33 @@ public:
     }
 
 #if POSIX_FILE_TEST_LINUX
+    // eventfd: reads return and reset the counter; EFD_SEMAPHORE returns one per read; an empty
+    // non-blocking descriptor reports EAGAIN
+    void test_eventfd()
+    {
+        int fd = static_cast<int>(cPosixFile::eventfd(3, O_CLOEXEC | O_NONBLOCK));
+        TESTS_ASSERT(fd >= 0);
+        uint64 value = 0;
+        TESTS_ASSERT(cPosixFile::read(fd, &value, sizeof(value)) == 8);
+        TESTS_ASSERT(value == 3);
+        TESTS_ASSERT(cPosixFile::read(fd, &value, sizeof(value)) == -EAGAIN);
+        value = 4;
+        TESTS_ASSERT(cPosixFile::write(fd, &value, sizeof(value)) == 8);
+        value = 5;
+        TESTS_ASSERT(cPosixFile::write(fd, &value, sizeof(value)) == 8);
+        TESTS_ASSERT(cPosixFile::read(fd, &value, sizeof(value)) == 8);
+        TESTS_ASSERT(value == 9);
+        TESTS_ASSERT(cPosixFile::close(fd) == 0);
+
+        fd = static_cast<int>(cPosixFile::eventfd(2, EFD_SEMAPHORE));
+        TESTS_ASSERT(fd >= 0);
+        TESTS_ASSERT(cPosixFile::read(fd, &value, sizeof(value)) == 8);
+        TESTS_ASSERT(value == 1);
+        TESTS_ASSERT(cPosixFile::read(fd, &value, sizeof(value)) == 8);
+        TESTS_ASSERT(value == 1);
+        TESTS_ASSERT(cPosixFile::close(fd) == 0);
+    }
+
     // writev of three iovecs, read back in order; readv scatters the same bytes
     void test_pipeVectors()
     {
@@ -444,6 +474,7 @@ public:
         int64 timeout = 0;
         char byte = 0;
         TESTS_ASSERT(cPosixFile::pipe2(fds, 0) == -ENOSYS);
+        TESTS_ASSERT(cPosixFile::eventfd(0, 0) == -ENOSYS);
         TESTS_ASSERT(cPosixFile::dup3(0, 1, 0) == -ENOSYS);
         TESTS_ASSERT(cPosixFile::ppoll(&byte, 0, &timeout) == -ENOSYS);
         TESTS_ASSERT(cPosixFile::fallocate(0, 0, 0, 1) == -ENOSYS);
@@ -466,6 +497,7 @@ public:
         TESTS_EXCEPTION(cPosixFile::close(0));
         TESTS_EXCEPTION(cPosixFile::readv(0, &iov, 1));
         TESTS_EXCEPTION(cPosixFile::pipe2(fds, 0));
+        TESTS_EXCEPTION(cPosixFile::eventfd(0, 0));
         TESTS_EXCEPTION(cPosixFile::ppoll(&byte, 0, &timeout));
         TESTS_EXCEPTION(cPosixFile::fallocate(0, 0, 0, 1));
         TESTS_EXCEPTION(cPosixFile::fadvise(0, 0, 0, 0));
@@ -483,6 +515,7 @@ public:
         test_badFileDescriptor();
 #if POSIX_FILE_TEST_LINUX
         test_pipeVectors();
+        test_eventfd();
         test_dup();
         test_dup3CloseOnExec();
         test_fcntlStatusFlags();

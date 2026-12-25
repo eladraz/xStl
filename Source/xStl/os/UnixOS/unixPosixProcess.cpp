@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -322,4 +322,10 @@ int cPosixProcess::getEnvironment(cList<cString>& out)
         out.append(cString(*entry));
     }
     return 0;
+}
+
+int cPosixProcess::execve(const char* path, char* const* argv, char* const* envp)
+{
+    ::execve(path, argv, envp);
+    return POSIX_RESULT_ERRNO();
 }

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -166,6 +166,15 @@ int64 cPosixProcess::getRandom(void* buf, uint64 length, uint flags)
 
 int cPosixProcess::getEnvironment(cList<cString>& out)
 {
+    XSTL_THROW(cException, EXCEPTION_FAILED);
+    return -1;
+}
+
+int cPosixProcess::execve(const char* path, char* const* argv, char* const* envp)
+{
+    (void)path;
+    (void)argv;
+    (void)envp;
     XSTL_THROW(cException, EXCEPTION_FAILED);
     return -1;
 }

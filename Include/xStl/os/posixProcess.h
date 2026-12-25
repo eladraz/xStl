@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -235,6 +235,18 @@ public:
      * @return 0, or -errno.
      */
     static int getEnvironment(cList<cString>& out);
+
+    //
+    // Program image
+    //
+
+    /**
+     * @brief execve(2): replaces the process image with the program at
+     *    'path'. 'argv' and 'envp' are NULL-terminated arrays of strings.
+     *    Returns only on failure, with -errno. Throws EXCEPTION_FAILED on
+     *    Windows (unsupported).
+     */
+    static int execve(const char* path, char* const* argv, char* const* envp);
 };
 
 /** @} */

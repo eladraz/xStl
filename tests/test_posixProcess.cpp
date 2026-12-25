@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -258,11 +258,71 @@ public:
         TESTS_ASSERT(found);
     }
 
+#if POSIX_TEST_UNIX
+    void test_waitNoReap()
+    {
+        int64 pid = cOS::forkProcess();
+        TESTS_ASSERT(pid >= 0);
+        if (pid == 0)
+        {
+            cOS::exitImmediately(POSIX_TEST_CHILD_STATUS);
+        }
+
+        // The exit is seen without reaping: the child can still be waited for afterwards
+        int64 seen = 0;
+        int rawStatus = 0;
+        int osError = -1;
+        for (int i = 0; i < 10000 && seen == 0; i++)
+        {
+            seen = cOS::waitProcess(pid, cOS::WAIT_NO_REAP, rawStatus, osError);
+            TESTS_ASSERT(seen >= 0);
+            if (seen == 0)
+            {
+                int64 leftSeconds = 0;
+                int64 leftNanoseconds = 0;
+                cPosixProcess::sleep(1, 0, 0, POSIX_TEST_SLEEP_NS, &leftSeconds, &leftNanoseconds);
+            }
+        }
+        TESTS_ASSERT(seen == pid);
+        TESTS_ASSERT(cOS::waitProcess(pid, 0, rawStatus, osError) == pid);
+        TESTS_ASSERT(WIFEXITED(rawStatus));
+        TESTS_ASSERT(WEXITSTATUS(rawStatus) == POSIX_TEST_CHILD_STATUS);
+    }
+
+    void test_execve()
+    {
+        // A failed execve returns -ENOENT and leaves the process running
+        char* missingArgv[] = { (char*)"missing", NULL };
+        char* missingEnvp[] = { NULL };
+        TESTS_ASSERT(cPosixProcess::execve("/nonexistent/xstl-execve", missingArgv, missingEnvp) == -ENOENT);
+
+        // A child replaces its image: the shell exits with the status given in argv
+        int64 pid = cOS::forkProcess();
+        TESTS_ASSERT(pid >= 0);
+        if (pid == 0)
+        {
+            char* argv[] = { (char*)"sh", (char*)"-c", (char*)"exit 7", NULL };
+            char* envp[] = { (char*)"PATH=/usr/bin:/bin", NULL };
+            cPosixProcess::execve("/bin/sh", argv, envp);
+            cOS::exitImmediately(1);
+        }
+
+        int rawStatus = 0;
+        int osError = -1;
+        TESTS_ASSERT(cOS::waitProcess(pid, 0, rawStatus, osError) == pid);
+        TESTS_ASSERT(osError == 0);
+        TESTS_ASSERT(WIFEXITED(rawStatus));
+        TESTS_ASSERT(WEXITSTATUS(rawStatus) == POSIX_TEST_CHILD_STATUS);
+    }
+#endif
+
     // Perform the test
     virtual void test()
     {
 #if POSIX_TEST_UNIX
         test_identity();
+        test_execve();
+        test_waitNoReap();
         test_random();
         test_environment();
         test_childSeesParent();

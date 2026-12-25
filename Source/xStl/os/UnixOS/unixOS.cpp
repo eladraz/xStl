@@ -184,6 +184,28 @@ int64 cOS::forkProcess()
 
 int64 cOS::waitProcess(int64 pid, int options, int& rawStatus, int& osError)
 {
+    if (options & WAIT_NO_REAP)
+    {
+        // waitid with WNOWAIT: the child stays a zombie until a wait reaps it. The info of a child still running is zero.
+        siginfo_t info;
+        const idtype_t idtype = (pid == -1) ? P_ALL : P_PID;
+        const int flagsNoReap = WEXITED | WNOWAIT | ((options & WAIT_NO_HANG) ? WNOHANG : 0);
+        for (;;)
+        {
+            memset(&info, 0, sizeof(info));
+            if (waitid(idtype, (id_t)(pid == -1 ? 0 : pid), &info, flagsNoReap) == 0)
+            {
+                osError = 0;
+                rawStatus = 0;
+                return (int64)info.si_pid;
+            }
+            if (errno != EINTR)
+            {
+                osError = errno;
+                return -1;
+            }
+        }
+    }
     int flags = (options & WAIT_NO_HANG) ? WNOHANG : 0;
     for (;;)
     {

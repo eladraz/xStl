@@ -388,7 +388,7 @@ public:
     //
 
     /** @brief waitProcess() option: return 0 at once if the child runs. */
-    enum { WAIT_NO_HANG = 1 };
+    enum { WAIT_NO_HANG = 1, WAIT_NO_REAP = 2 };
 
     /**
      * @brief Fork the process (Unix only). Returns 0 in the child, the child
@@ -401,7 +401,10 @@ public:
      * @brief Wait for a child (Unix only). pid -1 waits for any child.
      *    Returns the reaped pid, 0 (WAIT_NO_HANG, child running) or -1 with
      *    osError set (ECHILD when no child is left). rawStatus is the raw
-     *    wait status. Throws EXCEPTION_FAILED on Windows (unsupported).
+     *    wait status. WAIT_NO_REAP (with WAIT_NO_HANG, or alone) reports an exited
+     *    child without reaping it, so a later wait still collects its status;
+     *    the raw status is then zero. Throws EXCEPTION_FAILED on Windows
+     *    (unsupported).
      */
     static int64 waitProcess(int64 pid, int options, int& rawStatus,
                              int& osError);
