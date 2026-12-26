@@ -20,3 +20,8 @@ if UNICODE
 libxstl_stream_la_CFLAGS+= -DXSTL_UNICODE -D_UNICODE
 libxstl_stream_la_CPPFLAGS+= -DXSTL_UNICODE -D_UNICODE
 endif
+
+if TLS
+libxstl_stream_la_SOURCES += networkOperation.cpp
+libxstl_stream_la_LIBADD = -lssl -lcrypto
+endif
