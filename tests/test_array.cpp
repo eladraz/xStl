@@ -167,6 +167,10 @@ public:
     void test_page_round()
     {
         cArray<uint32> array(10, 300);
+        array[0] = 23;
+        TESTS_EXCEPTION(array.changeSize(MAX_UINT, false));
+        TESTS_ASSERT_EQUAL(array.getSize(), 10);
+        TESTS_ASSERT_EQUAL(array[0], 23);
         TESTS_ASSERT_EQUAL(array.pageRound(0),     0);
         TESTS_ASSERT_EQUAL(array.pageRound(1),   300);
         TESTS_ASSERT_EQUAL(array.pageRound(10),  300);

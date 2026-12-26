@@ -175,17 +175,15 @@ cArray<T>& cArray<T>::operator = (cArray<T>&& other) noexcept
 template <class T>
 uint cArray<T>::pageRound(uint bytes) const
 {
-	if (m_pageSize > 1)
-	{
-        if ((bytes % m_pageSize) == 0)
-        {
-            return bytes;
-        }
-		return m_pageSize * ((bytes / m_pageSize) + 1);
-	} else
-	{
+	if (m_pageSize <= 1)
 		return bytes;
-	}
+	const uint remainder = bytes % m_pageSize;
+	if (!remainder)
+		return bytes;
+	const uint extra = m_pageSize - remainder;
+	if (bytes > MAX_UINT - extra)
+		XSTL_THROW(cException, EXCEPTION_OUT_OF_MEM);
+	return bytes + extra;
 }
 
 template <class T>
@@ -387,18 +385,14 @@ void cArray<T>::changeSize(uint newSize,
 			m_size = newSize;
 		} else
 		{
-			/* Free the list and create a new one */
-			if (m_array != NULL)
-			{
-				delete [] m_array;
-			}
-			m_allocatedArray = pageRound(newSize);
-			m_array = new T[m_allocatedArray];
-			m_size  = newSize;
-            if (m_array == NULL)
-            {
-                    XSTL_THROW(cException, EXCEPTION_OUT_OF_MEM);
-            }
+			// Validate before releasing storage. Leave an empty array if new fails.
+			const uint capacity = pageRound(newSize);
+			freeArray();
+			m_array = new T[capacity];
+			if (m_array == NULL)
+				XSTL_THROW(cException, EXCEPTION_OUT_OF_MEM);
+			m_allocatedArray = capacity;
+			m_size = newSize;
 		}
 	}
 }
@@ -629,6 +623,12 @@ void cArray<T>::copyRange(const cArray<T>& other,
                           uint startLocation,
                           uint count)
 {
+	if ((startLocation > other.m_size) ||
+	    (count > (other.m_size - startLocation)))
+	{
+		XSTL_THROW(cException, EXCEPTION_OUT_OF_RANGE);
+	}
+
 	/* Reinit array */
 	changeSize(count, false);
 
@@ -656,12 +656,15 @@ OSTREAM& operator << (OSTREAM &out, const cArray<S>& object)
 
 	out << "[";
 
-	for (index = 0; index < object.m_size - 1; index++)
+	if (object.m_size > 0)
 	{
-		out << object.m_array[index] << ", ";
-	}
+		for (index = 0; index < object.m_size - 1; index++)
+		{
+			out << object.m_array[index] << ", ";
+		}
 
-	out << object.m_array[object.m_size - 1];
+		out << object.m_array[object.m_size - 1];
+	}
 
 	out << "]";
 

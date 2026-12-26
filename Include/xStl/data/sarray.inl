@@ -169,6 +169,12 @@ void cSArray<T>::copyRange(const cArray<T>& other,
                            uint startLocation,
                            uint count)
 {
+    if ((startLocation > other.getSize()) ||
+        (count > (other.getSize() - startLocation)))
+    {
+        XSTL_THROW(cException, EXCEPTION_OUT_OF_RANGE);
+    }
+
     changeSize(count, false);
     cOS::memcpy(this->m_array, other.getBuffer() + startLocation, count * sizeof(T));
 }
