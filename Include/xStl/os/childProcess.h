@@ -50,6 +50,8 @@
 #include "xStl/data/string.h"
 #include "xStl/data/sarray.h"
 
+class cSandboxPolicy;
+
 /**
  * @brief Own one worker process and its private channel.
  *
@@ -117,6 +119,16 @@ public:
     static bool respond(const cBuffer& reply);
 
 private:
+    friend class cSandboxProcess;
+
+    /**
+     * @brief Launch the worker for the cSandboxProcess setup handshake.
+     *
+     * @param siblingName Trusted executable beside the parent.
+     * @param policy Restrictions to install at launch or in the worker.
+     * @return True when the channel is ready for the setup frame.
+     */
+    bool startRestricted(const cString& siblingName, const cSandboxPolicy& policy);
     cChildProcess(const cChildProcess&);
     cChildProcess& operator=(const cChildProcess&);
 #if defined(_WIN32) || defined(WIN32)

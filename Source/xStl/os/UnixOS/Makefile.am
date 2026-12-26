@@ -22,3 +22,8 @@ libxstl_unix_la_SOURCES += unixDynamicLibrary.cpp
 libxstl_unix_la_SOURCES += unixProcessSignals.cpp
 libxstl_unix_la_SOURCES += unixPosixSignals.cpp
 libxstl_unix_la_SOURCES += unixFaultCatcher.cpp
+libxstl_unix_la_SOURCES += unixSandboxProcess.cpp
+if TLS_MAC
+# Sandbox signing is checked even when the optional TLS client is disabled.
+libxstl_unix_la_LDFLAGS = -framework Security -framework CoreFoundation
+endif

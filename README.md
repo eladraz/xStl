@@ -82,6 +82,46 @@ lines in the output are expected: some tests deliberately trigger assertions.
 
 To use Ninja instead of Make, add `-G Ninja` to the configure commands.
 
+### Sandboxed computation workers
+
+Use `cSandboxProcess` with a trusted sibling executable. Start the worker's
+`main` function with the setup handshake and exit if it fails.
+
+```cpp
+if (!cSandboxProcess::enter()) return 1;
+```
+
+After setup, use `cChildProcess::receive` and `cChildProcess::respond` for
+bounded messages.
+
+In CMake include `cmake/xStlSandbox.cmake` and call
+`xstl_configure_sandbox_worker(worker org.example.worker)` after defining
+the executable. macOS uses that identifier for its app container. Set
+`XSTL_SANDBOX_SIGN_IDENTITY` for distribution builds.
+
+```cpp
+cSandboxPolicy policy(cSandboxPolicy::AGENT);
+policy.setCpuLimit(5000);
+cSandboxProcess worker;
+if (!worker.start("worker", policy)) return false;
+return worker.exchange(request, reply, 1000);
+```
+
+The profiles all restrict workers to a single process. Broker files, network
+access and other privileged operations through a parent that validates every
+request. The handshake depends on the trusted worker calling enter before
+handling input. It cannot sandbox an arbitrary uncooperative executable.
+There is no fallback when setup fails. An exchange timeout stops the worker.
+
+Linux uses seccomp on x86-64 and AArch64, plus Landlock when available.
+Windows uses an AppContainer without capabilities and a job object.
+macOS requires a signed App Sandbox worker and hardened runtime.
+App containers can access their own storage. CPU limits apply over the
+worker lifetime. macOS accepts whole seconds only and rejects hard memory
+limits. Linux limits address space and Windows limits process commit.
+Zero leaves the corresponding resource limit unset.
+Enable `XSTL_CHILD_PROCESS_TESTS` for worker integration tests.
+
 ### Optional TLS and HTTP client
 
 The default build excludes the certificate store, TLS streams and HTTP

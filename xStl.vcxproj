@@ -293,6 +293,7 @@
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\lock.cpp" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\lockable.cpp" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\os.cpp" />
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\sandboxProcess.cpp" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\streamMemoryAccesser.cpp" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\thread.cpp" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\dynamicLibrary.cpp" />
@@ -555,6 +556,7 @@
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\osExcept.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\posixProcess.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\childProcess.h" />
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\sandboxProcess.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\dynamicLibrary.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\processSignals.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\faultCatcher.h" />

@@ -41,10 +41,17 @@
  */
 #include "xStl/xStlPrecompiled.h"
 #include "xStl/os/childProcess.h"
+#include "xStl/os/sandboxProcess.h"
 #include <windows.h>
+#include <userenv.h>
 #include <string.h>
 #include <stdio.h>
 #include <new>
+
+#ifdef _MSC_VER
+#pragma comment(lib, "userenv.lib")
+#pragma comment(lib, "advapi32.lib")
+#endif
 
 namespace {
 const DWORD MAX_FRAME = 1024 * 1024;
@@ -53,7 +60,68 @@ struct State {
     HANDLE input;       // parent writes to child stdin
     HANDLE output;      // parent reads child stdout
     HANDLE process;
-    State() : input(INVALID_HANDLE_VALUE), output(INVALID_HANDLE_VALUE), process(0) {}
+    HANDLE job;
+    wchar_t profile[64];
+    State() : input(INVALID_HANDLE_VALUE), output(INVALID_HANDLE_VALUE), process(0), job(0) { profile[0] = 0; }
+};
+
+/**
+ * @brief Hold the temporary AppContainer profile, job and launch attributes.
+ *
+ * The attribute list borrows these fields through CreateProcessW. A
+ * successful launch transfers the job and profile to the parent's State.
+ */
+struct SandboxLaunch {
+    wchar_t profile[64];
+    PSID sid;
+    HANDLE job;
+    SECURITY_CAPABILITIES capabilities;
+    DWORD childPolicy;
+    DWORD64 mitigation;
+    SandboxLaunch() : sid(0), job(0), childPolicy(PROCESS_CREATION_CHILD_PROCESS_RESTRICTED),
+        mitigation(PROCESS_CREATION_MITIGATION_POLICY_PROHIBIT_DYNAMIC_CODE_ALWAYS_ON) {
+        profile[0] = 0;
+        memset(&capabilities, 0, sizeof(capabilities));
+    }
+    ~SandboxLaunch() {
+        if (sid) FreeSid(sid);
+        if (job) CloseHandle(job);
+        if (profile[0]) DeleteAppContainerProfile(profile);
+    }
+    bool prepare(const cSandboxPolicy& policy) {
+        if (policy.processLimit() != 1 || policy.memoryLimit() > (uint64)(SIZE_T)-1 ||
+            (uint64)policy.cpuLimit() > (uint64)0x7fffffffffffffffULL / 10000) return false;
+        // Each worker has a fresh private app data directory and registry.
+        FILETIME time;
+        GetSystemTimeAsFileTime(&time);
+        static volatile LONG sequence = 0;
+        wchar_t name[64];
+        if (swprintf(name, 64, L"xStl.%08lx.%08lx%08lx.%08lx", GetCurrentProcessId(),
+                     time.dwHighDateTime, time.dwLowDateTime,
+                     (DWORD)InterlockedIncrement(&sequence)) < 0) return false;
+        HRESULT hr = CreateAppContainerProfile(name, name, L"xStl isolated computation", 0, 0, &sid);
+        if (FAILED(hr) || !sid) return false;
+        lstrcpyW(profile, name);
+        capabilities.AppContainerSid = sid;
+        // No capabilities are granted, including network capabilities.
+        job = CreateJobObjectW(0, 0);
+        if (!job) return false;
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
+        memset(&limits, 0, sizeof(limits));
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
+            JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+        limits.BasicLimitInformation.ActiveProcessLimit = 1;
+        if (policy.memoryLimit()) {
+            limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+            limits.ProcessMemoryLimit = (SIZE_T)policy.memoryLimit();
+        }
+        if (policy.cpuLimit()) {
+            limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_JOB_TIME;
+            limits.BasicLimitInformation.PerJobUserTimeLimit.QuadPart = (LONGLONG)policy.cpuLimit() * 10000;
+        }
+        return SetInformationJobObject(job, JobObjectExtendedLimitInformation,
+                                       &limits, sizeof(limits)) != FALSE;
+    }
 };
 
 // Keep the name a single path component that can be passed to
@@ -192,16 +260,17 @@ bool finishConnect(HANDLE pipe)
     CloseHandle(ov.hEvent);
     return ok != FALSE;
 }
-}
 
-cChildProcess::cChildProcess() : m_state(0) {}
-cChildProcess::~cChildProcess() { stop(); }
-
-bool cChildProcess::start(const cString& siblingName)
+// A null policy preserves the ordinary child-process launch.
+// For a restricted launch, set up the job and AppContainer before
+// resuming the primary thread. Transfer ownership only after launch
+// completes so the temporary SandboxLaunch cleans up every failure.
+State* launchChild(const cString& siblingName, const cSandboxPolicy* policy)
 {
-    stop();
+    SandboxLaunch sandbox;
+    if (policy && !sandbox.prepare(*policy)) return 0;
     wchar_t path[MAX_PATH + 300];
-    if (!siblingPath(siblingName, path, sizeof(path) / sizeof(path[0]))) return false;
+    if (!siblingPath(siblingName, path, sizeof(path) / sizeof(path[0]))) return 0;
 
     char inName[128], outName[128];
     DWORD pid = GetCurrentProcessId();
@@ -216,14 +285,14 @@ bool cChildProcess::start(const cString& siblingName)
     if (inServer == INVALID_HANDLE_VALUE || outServer == INVALID_HANDLE_VALUE) {
         if (inServer != INVALID_HANDLE_VALUE) CloseHandle(inServer);
         if (outServer != INVALID_HANDLE_VALUE) CloseHandle(outServer);
-        return false;
+        return 0;
     }
     HANDLE childIn = CreateFileA(inName, GENERIC_READ, 0, 0, OPEN_EXISTING, 0, 0);
     HANDLE childOut = CreateFileA(outName, GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
     if (childIn == INVALID_HANDLE_VALUE || childOut == INVALID_HANDLE_VALUE) {
         if (childIn != INVALID_HANDLE_VALUE) CloseHandle(childIn);
         if (childOut != INVALID_HANDLE_VALUE) CloseHandle(childOut);
-        CloseHandle(inServer); CloseHandle(outServer); return false;
+        CloseHandle(inServer); CloseHandle(outServer); return 0;
     }
     STARTUPINFOEXW sx;
     PROCESS_INFORMATION pi;
@@ -232,7 +301,7 @@ bool cChildProcess::start(const cString& siblingName)
     HANDLE nullError = CreateFileA("NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                    0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
     if (nullError == INVALID_HANDLE_VALUE) {
-        CloseHandle(childIn); CloseHandle(childOut); CloseHandle(inServer); CloseHandle(outServer); return false;
+        CloseHandle(childIn); CloseHandle(childOut); CloseHandle(inServer); CloseHandle(outServer); return 0;
     }
     sx.StartupInfo.hStdInput = childIn; sx.StartupInfo.hStdOutput = childOut;
     sx.StartupInfo.hStdError = nullError;
@@ -240,26 +309,37 @@ bool cChildProcess::start(const cString& siblingName)
         !SetHandleInformation(childOut, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) ||
         !SetHandleInformation(nullError, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)) {
         CloseHandle(nullError); CloseHandle(childIn); CloseHandle(childOut);
-        CloseHandle(inServer); CloseHandle(outServer); return false;
+        CloseHandle(inServer); CloseHandle(outServer); return 0;
     }
     SIZE_T attrBytes = 0;
-    InitializeProcThreadAttributeList(0, 1, 0, &attrBytes);
+    InitializeProcThreadAttributeList(0, policy ? 4 : 1, 0, &attrBytes);
     sx.lpAttributeList = (LPPROC_THREAD_ATTRIBUTE_LIST)HeapAlloc(GetProcessHeap(), 0, attrBytes);
     HANDLE inherited[3] = { childIn, childOut, nullError };
     bool initialized = sx.lpAttributeList &&
-        InitializeProcThreadAttributeList(sx.lpAttributeList, 1, 0, &attrBytes);
+        InitializeProcThreadAttributeList(sx.lpAttributeList, policy ? 4 : 1, 0, &attrBytes);
     bool attrsOk = initialized && UpdateProcThreadAttribute(sx.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
                                   inherited, sizeof(inherited), 0, 0);
+    if (attrsOk && policy) {
+        attrsOk = UpdateProcThreadAttribute(sx.lpAttributeList, 0,
+                    PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+                    &sandbox.capabilities, sizeof(sandbox.capabilities), 0, 0) &&
+                  UpdateProcThreadAttribute(sx.lpAttributeList, 0,
+                    PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY,
+                    &sandbox.childPolicy, sizeof(sandbox.childPolicy), 0, 0) &&
+                  UpdateProcThreadAttribute(sx.lpAttributeList, 0,
+                    PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
+                    &sandbox.mitigation, sizeof(sandbox.mitigation), 0, 0);
+    }
     if (!attrsOk) {
         if (initialized) DeleteProcThreadAttributeList(sx.lpAttributeList);
         if (sx.lpAttributeList) HeapFree(GetProcessHeap(), 0, sx.lpAttributeList);
         CloseHandle(nullError); CloseHandle(childIn); CloseHandle(childOut);
-        CloseHandle(inServer); CloseHandle(outServer); return false;
+        CloseHandle(inServer); CloseHandle(outServer); return 0;
     }
     wchar_t command[MAX_PATH + 320];
     if (wcslen(path) + 3 > sizeof(command) / sizeof(command[0])) {
         DeleteProcThreadAttributeList(sx.lpAttributeList); HeapFree(GetProcessHeap(), 0, sx.lpAttributeList);
-        CloseHandle(nullError); CloseHandle(childIn); CloseHandle(childOut); CloseHandle(inServer); CloseHandle(outServer); return false;
+        CloseHandle(nullError); CloseHandle(childIn); CloseHandle(childOut); CloseHandle(inServer); CloseHandle(outServer); return 0;
     }
     command[0] = L'"'; wcscpy(command + 1, path); wcscat(command, L"\"");
     wchar_t root[MAX_PATH + 1]; DWORD rootLen = GetEnvironmentVariableW(L"SystemRoot", root, MAX_PATH);
@@ -272,24 +352,50 @@ bool cChildProcess::start(const cString& siblingName)
         wcscat(e, L"\\System32;"); e += wcslen(e); wcscpy(e, root); e += wcslen(e);
         wcscat(e, L"\\"); e += wcslen(e); *e++ = 0; *e = 0;
         created = CreateProcessW(path, command, 0, 0, TRUE,
-            CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+            CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT |
+                (policy ? CREATE_SUSPENDED : 0),
             env, 0, &sx.StartupInfo, &pi);
     }
     DeleteProcThreadAttributeList(sx.lpAttributeList); HeapFree(GetProcessHeap(), 0, sx.lpAttributeList);
     CloseHandle(nullError); CloseHandle(childIn); CloseHandle(childOut);
-    if (!created) { CloseHandle(inServer); CloseHandle(outServer); return false; }
+    if (!created) { CloseHandle(inServer); CloseHandle(outServer); return 0; }
+    if (policy && !AssignProcessToJobObject(sandbox.job, pi.hProcess)) {
+        TerminateProcess(pi.hProcess, 1); WaitForSingleObject(pi.hProcess, INFINITE);
+        CloseHandle(pi.hThread); CloseHandle(pi.hProcess); CloseHandle(inServer); CloseHandle(outServer); return 0;
+    }
     // Finish the pending server side of each client connection.
     if (!finishConnect(inServer) || !finishConnect(outServer)) {
         TerminateProcess(pi.hProcess, 1); WaitForSingleObject(pi.hProcess, INFINITE);
-        CloseHandle(pi.hThread); CloseHandle(pi.hProcess); CloseHandle(inServer); CloseHandle(outServer); return false;
+        CloseHandle(pi.hThread); CloseHandle(pi.hProcess); CloseHandle(inServer); CloseHandle(outServer); return 0;
     }
-    CloseHandle(pi.hThread);
     State* state = new (std::nothrow) State;
     if (!state) { TerminateProcess(pi.hProcess, 1); WaitForSingleObject(pi.hProcess, INFINITE);
-        CloseHandle(pi.hProcess); CloseHandle(inServer); CloseHandle(outServer); return false; }
+        CloseHandle(pi.hThread); CloseHandle(pi.hProcess); CloseHandle(inServer); CloseHandle(outServer); return 0; }
+    if (policy && ResumeThread(pi.hThread) != 1) {
+        delete state; TerminateProcess(pi.hProcess, 1); WaitForSingleObject(pi.hProcess, INFINITE);
+        CloseHandle(pi.hThread); CloseHandle(pi.hProcess); CloseHandle(inServer); CloseHandle(outServer); return 0;
+    }
+    CloseHandle(pi.hThread);
     state->input = inServer; state->output = outServer; state->process = pi.hProcess;
-    m_state = state;
-    return true;
+    if (policy) {
+        state->job = sandbox.job;
+        sandbox.job = 0;
+        lstrcpyW(state->profile, sandbox.profile);
+        sandbox.profile[0] = 0;
+    }
+    return state;
+}
+}
+
+cChildProcess::cChildProcess() : m_state(0) {}
+cChildProcess::~cChildProcess() { stop(); }
+bool cChildProcess::start(const cString& siblingName)
+{
+    stop(); m_state = launchChild(siblingName, 0); return m_state != 0;
+}
+bool cChildProcess::startRestricted(const cString& siblingName, const cSandboxPolicy& policy)
+{
+    stop(); m_state = launchChild(siblingName, &policy); return m_state != 0;
 }
 
 bool cChildProcess::exchange(const cBuffer& request, cBuffer& reply, uint timeoutMs)
@@ -319,8 +425,50 @@ void cChildProcess::stop()
         }
         CloseHandle(s->process);
     }
+    if (s->job) CloseHandle(s->job);
+    if (s->profile[0]) DeleteAppContainerProfile(s->profile);
     delete s;
 }
 
 bool cChildProcess::receive(cBuffer& request) { return readFrame(GetStdHandle(STD_INPUT_HANDLE), request, ~0ULL); }
 bool cChildProcess::respond(const cBuffer& reply) { return sendFrame(GetStdHandle(STD_OUTPUT_HANDLE), reply, ~0ULL); }
+
+// Verify the restrictions set by the parent before accepting any requests.
+bool xstlEnterSandbox(const cSandboxPolicy& policy)
+{
+    if (policy.processLimit() != 1 || policy.memoryLimit() > (uint64)(SIZE_T)-1 ||
+        (uint64)policy.cpuLimit() > (uint64)0x7fffffffffffffffULL / 10000) return false;
+    HANDLE token = 0;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return false;
+    DWORD contained = 0, size = 0;
+    bool ok = GetTokenInformation(token, TokenIsAppContainer, &contained,
+                                  sizeof(contained), &size) && contained;
+    // The token must not carry any capability SIDs.
+    union { DWORD_PTR alignment; unsigned char bytes[512]; } buffer;
+    if (ok) {
+        ok = GetTokenInformation(token, TokenCapabilities, buffer.bytes, sizeof(buffer.bytes), &size) &&
+             ((TOKEN_GROUPS*)buffer.bytes)->GroupCount == 0;
+    }
+    CloseHandle(token);
+    BOOL inJob = FALSE;
+    if (!ok || !IsProcessInJob(GetCurrentProcess(), 0, &inJob) || !inJob) return false;
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION info;
+    memset(&info, 0, sizeof(info));
+    if (!QueryInformationJobObject(0, JobObjectExtendedLimitInformation, &info, sizeof(info), 0)) return false;
+    DWORD required = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+    if ((info.BasicLimitInformation.LimitFlags & required) != required ||
+        info.BasicLimitInformation.ActiveProcessLimit != 1) return false;
+    if (policy.memoryLimit() &&
+        (!(info.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_PROCESS_MEMORY) ||
+         info.ProcessMemoryLimit > (SIZE_T)policy.memoryLimit())) return false;
+    if (policy.cpuLimit() &&
+        (!(info.BasicLimitInformation.LimitFlags & JOB_OBJECT_LIMIT_JOB_TIME) ||
+         info.BasicLimitInformation.PerJobUserTimeLimit.QuadPart > (LONGLONG)policy.cpuLimit() * 10000)) return false;
+    PROCESS_MITIGATION_CHILD_PROCESS_POLICY child;
+    PROCESS_MITIGATION_DYNAMIC_CODE_POLICY dynamic;
+    memset(&child, 0, sizeof(child)); memset(&dynamic, 0, sizeof(dynamic));
+    return GetProcessMitigationPolicy(GetCurrentProcess(), ProcessChildProcessPolicy, &child, sizeof(child)) &&
+           child.NoChildProcessCreation && !child.AllowSecureProcessCreation &&
+           GetProcessMitigationPolicy(GetCurrentProcess(), ProcessDynamicCodePolicy, &dynamic, sizeof(dynamic)) &&
+           dynamic.ProhibitDynamicCode && !dynamic.AllowThreadOptOut && !dynamic.AllowRemoteDowngrade;
+}

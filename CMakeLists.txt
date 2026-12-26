@@ -105,6 +105,7 @@ list(APPEND XSTL_LIB_FILES
 	Source/xStl/os/fragmentsDescriptor.cpp
 	Source/xStl/os/lock.cpp
 	Source/xStl/os/os.cpp
+	Source/xStl/os/sandboxProcess.cpp
 	Source/xStl/os/streamMemoryAccesser.cpp
 	Source/xStl/os/thread.cpp
 	Source/xStl/os/threadUnsafeMemoryAccesser.cpp
@@ -161,6 +162,7 @@ if (UNIX)
 		Source/xStl/os/UnixOS/unixPosixPath.cpp
 		Source/xStl/os/UnixOS/unixPosixProcess.cpp
 		Source/xStl/os/UnixOS/unixChildProcess.cpp
+		Source/xStl/os/UnixOS/unixSandboxProcess.cpp
 		Source/xStl/os/UnixOS/unixPosixFile.cpp
 		Source/xStl/os/UnixOS/unixPosixSocket.cpp
 		Source/xStl/os/UnixOS/unixPoller.cpp
@@ -212,6 +214,18 @@ if(UNIX)
 	target_link_libraries(xStlcm_static ${CMAKE_DL_LIBS})
 	target_link_libraries(xStlcm ${CMAKE_DL_LIBS})
 endif()
+
+foreach(lib xStlcm_static xStlcm)
+    if(TARGET ${lib})
+        if(APPLE)
+            target_link_libraries(${lib} "-framework Security" "-framework CoreFoundation")
+        elseif(WIN32)
+            target_link_libraries(${lib} userenv advapi32)
+        elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            target_link_libraries(${lib} rt)
+        endif()
+    endif()
+endforeach()
 
 add_definitions(-DXSTL_UNICODE)
 add_definitions(-D_UNICODE)
@@ -282,4 +296,27 @@ if(XSTL_CHILD_PROCESS_TESTS)
     endif()
     add_test(NAME childProcess COMMAND childProcessTests)
     set_tests_properties(childProcess PROPERTIES TIMEOUT 15)
+
+    include(cmake/xStlSandbox.cmake)
+    add_executable(sandboxWorker tests/sandboxWorker.cpp)
+    add_executable(sandboxTests tests/test_sandboxProcess.cpp)
+    target_link_libraries(sandboxWorker xStlcm_static)
+    target_link_libraries(sandboxTests xStlcm_static)
+    add_dependencies(sandboxTests sandboxWorker childProcessWorker)
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/xstl-sandbox-fixture.txt" "private host data")
+    foreach(target sandboxWorker sandboxTests)
+        target_compile_definitions(${target} PRIVATE XSTL_FIXTURE="${CMAKE_CURRENT_BINARY_DIR}/xstl-sandbox-fixture.txt")
+    endforeach()
+    xstl_configure_sandbox_worker(sandboxWorker org.xstl.tests.sandboxWorker)
+    if(APPLE)
+        add_executable(unsignedSandboxWorker tests/sandboxWorker.cpp)
+        target_link_libraries(unsignedSandboxWorker xStlcm_static)
+        target_compile_definitions(unsignedSandboxWorker PRIVATE XSTL_FIXTURE="${CMAKE_CURRENT_BINARY_DIR}/xstl-sandbox-fixture.txt")
+        add_dependencies(sandboxTests unsignedSandboxWorker)
+    elseif(WIN32)
+        target_link_libraries(sandboxWorker ws2_32 synchronization)
+        target_link_libraries(sandboxTests ws2_32 synchronization)
+    endif()
+    add_test(NAME sandboxProcess COMMAND sandboxTests)
+    set_tests_properties(sandboxProcess PROPERTIES TIMEOUT 30)
 endif()

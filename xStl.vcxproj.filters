@@ -150,6 +150,9 @@
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\os.cpp">
       <Filter>Source Files\os</Filter>
     </ClCompile>
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\sandboxProcess.cpp">
+      <Filter>Source Files\os</Filter>
+    </ClCompile>
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\streamMemoryAccesser.cpp">
       <Filter>Source Files\os</Filter>
     </ClCompile>
@@ -557,6 +560,9 @@
       <Filter>Header Files\os.h</Filter>
     </ClInclude>
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\childProcess.h">
+      <Filter>Header Files\os.h</Filter>
+    </ClInclude>
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\sandboxProcess.h">
       <Filter>Header Files\os.h</Filter>
     </ClInclude>
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\dynamicLibrary.h">

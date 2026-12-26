@@ -28,3 +28,4 @@ libxstl_os_la_SOURCES += UnixOS/macCertStore.cpp
 libxstl_os_la_LDFLAGS = -framework Security -framework CoreFoundation
 endif
 endif
+libxstl_os_la_SOURCES += sandboxProcess.cpp
