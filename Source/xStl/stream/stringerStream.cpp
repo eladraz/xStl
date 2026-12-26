@@ -183,19 +183,7 @@ cStringerStream& cStringerStream::operator << (const uint8 byte)
 
 cStringerStream& cStringerStream::operator << (const uint16 word)
 {
-    #ifdef XSTL_UNICODE
-        // BUG: If (word=0), and XSTL_UNICODE is defined, it will be replaced
-        // by a nul character.
-        //
-        // Why use XSTL_UNICODE when printing uint16 ?
-        // Guy
-
-        // character
-        return *this << cString((character)word);
-    #else
-        // number
-        return *this << cString((const uint32)word, m_base);
-    #endif
+    return *this << cString((const uint32)word, m_base);
 }
 
 cStringerStream& cStringerStream::operator << (const uint32 dword)
