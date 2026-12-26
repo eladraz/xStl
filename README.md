@@ -127,6 +127,12 @@ In order to cross-compile (ARM, for example):
 ```
 Please note that the cross-compiler `bin` folder must be in your PATH (e.g. `arm-none-linux-gnueabi-g++`).
 
+Character encoding
+==================
+Use `cString16` for Unicode text. The built-in `cCodePage` converts between
+UTF-16 and 52 single-byte encodings. See `Include/xStl/data/codepage.h` for
+the numeric IDs. These tables require no runtime dependencies.
+
 API Documentation
 =================
 The API reference is generated with [Doxygen](https://www.doxygen.nl/) from the

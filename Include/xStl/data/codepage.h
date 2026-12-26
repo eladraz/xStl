@@ -40,10 +40,11 @@
 
 /**
  * @file codepage.h
- * @brief Single-byte code pages (CP1252, CP437) <-> UTF-16.
+ * @brief Single-byte code pages <-> UTF-16.
  *
- * @details Full 256-entry tables in the Windows flavour: every byte maps to a
- *    code point. In particular the five bytes that are undefined in CP1252
+ * @details Full immutable 256-entry tables: every byte maps to a code point.
+ *    Undefined bytes map to U+FFFD except Windows C1 bytes, which retain
+ *    their control value. In particular the five bytes that are undefined in CP1252
  *    (0x81 0x8D 0x8F 0x90 0x9D) map to the C1 control with the same value
  *    (U+0081 ...), as MultiByteToWideChar does, and CP437 bytes 0x00-0x1F and
  *    0x7F are the plain controls.
@@ -66,22 +67,84 @@ public:
     /** @brief The supported code pages (the Windows code page numbers). */
     enum Id
     {
-        CP437  = 437,   ///< OEM United States (CP_OEMCP of the guest)
-        CP1252 = 1252   ///< ANSI Latin 1 (CP_ACP of the guest)
+        CP437 = 437, ///< cp437
+        CP720 = 720, ///< cp720
+        CP737 = 737, ///< cp737
+        CP775 = 775, ///< cp775
+        CP850 = 850, ///< cp850
+        CP852 = 852, ///< cp852
+        CP855 = 855, ///< cp855
+        CP856 = 856, ///< cp856
+        CP857 = 857, ///< cp857
+        CP858 = 858, ///< cp858
+        CP860 = 860, ///< cp860
+        CP861 = 861, ///< cp861
+        CP862 = 862, ///< cp862
+        CP863 = 863, ///< cp863
+        CP864 = 864, ///< cp864
+        CP865 = 865, ///< cp865
+        CP866 = 866, ///< cp866
+        CP869 = 869, ///< cp869
+        CP874 = 874, ///< cp874
+        CP1250 = 1250, ///< cp1250
+        CP1251 = 1251, ///< cp1251
+        CP1252 = 1252, ///< cp1252
+        CP1253 = 1253, ///< cp1253
+        CP1254 = 1254, ///< cp1254
+        CP1255 = 1255, ///< cp1255
+        CP1256 = 1256, ///< cp1256
+        CP1257 = 1257, ///< cp1257
+        CP1258 = 1258, ///< cp1258
+        CP10000 = 10000, ///< mac_roman
+        CP10006 = 10006, ///< mac_greek
+        CP10007 = 10007, ///< mac_cyrillic
+        CP10029 = 10029, ///< mac_latin2
+        CP10079 = 10079, ///< mac_iceland
+        CP10081 = 10081, ///< mac_turkish
+        CP10082 = 10082, ///< mac_croatian
+        CP20866 = 20866, ///< koi8_r
+        CP21866 = 21866, ///< koi8_u
+        CP28591 = 28591, ///< iso8859_1
+        CP28592 = 28592, ///< iso8859_2
+        CP28593 = 28593, ///< iso8859_3
+        CP28594 = 28594, ///< iso8859_4
+        CP28595 = 28595, ///< iso8859_5
+        CP28596 = 28596, ///< iso8859_6
+        CP28597 = 28597, ///< iso8859_7
+        CP28598 = 28598, ///< iso8859_8
+        CP28599 = 28599, ///< iso8859_9
+        CP28600 = 28600, ///< iso8859_10
+        CP28601 = 28601, ///< iso8859_11
+        CP28603 = 28603, ///< iso8859_13
+        CP28604 = 28604, ///< iso8859_14
+        CP28605 = 28605, ///< iso8859_15
+        CP28606 = 28606 ///< iso8859_16
     };
 
-    /** @return True if 'id' is a supported code page number. */
+    /**
+     * @brief Check a numeric code page identifier.
+     * @param id Windows code page number.
+     * @return True if this build has a conversion table for the page.
+     */
     static bool isSupported(uint id);
 
     /**
-     * @brief The 256-entry byte -> UTF-16 table of a code page.
-     * @throws cException (EXCEPTION_OUT_OF_RANGE) for an unsupported page.
+     * @brief Access the byte-to-UTF-16 mapping.
+     * @param id Code page to look up.
+     * @return Immutable table of 256 code units indexed by unsigned byte.
+     * @throws cException With EXCEPTION_OUT_OF_RANGE for an unsupported page.
      */
     static const char16* getTable(Id id);
 
     /**
-     * @brief Convert bytes to UTF-16 (one unit per byte, always).
-     * @return srcLength.
+     * @brief Decode one UTF-16 unit per input byte.
+     * @param id Source code page.
+     * @param src Input bytes.
+     * @param srcLength Number of input bytes.
+     * @param dst Destination buffer or NULL to count only.
+     * @param dstCapacity Maximum number of code units to write.
+     * @return The required unit count, equal to srcLength even on truncation.
+     * @throws cException For an unsupported page.
      */
     static uint toUtf16(Id id, const uint8* src, uint srcLength,
                         char16* dst, uint dstCapacity);
@@ -99,7 +162,15 @@ public:
      *    ('.'), U+2032 ('\''), U+2035 ('`'), U+2044 ('/'), U+FF01-U+FF5E (the
      *    full-width ASCII form).
      *
-     * @param usedDefaultChar Optional: set to whether defaultChar was used.
+     * @param id Destination code page.
+     * @param src UTF-16 input units.
+     * @param srcLength Number of input units.
+     * @param dst Output bytes or NULL to count only.
+     * @param dstCapacity Maximum number of bytes to write.
+     * @param defaultChar Replacement byte for unrepresentable code points.
+     * @param bestFit Allow the ASCII substitutions listed above.
+     * @param usedDefaultChar Optional flag set if a replacement was needed.
+     * @throws cException For an unsupported page.
      * @return The number of bytes the whole input needs.
      */
     static uint fromUtf16(Id id, const char16* src, uint srcLength,
@@ -107,9 +178,26 @@ public:
                           uint8 defaultChar = '?', bool bestFit = false,
                           bool* usedDefaultChar = NULL);
 
-    /** @brief Convert bytes to a cString16. */
+    /**
+     * @brief Decode a byte buffer into an owning UTF-16 string.
+     * @param id Source code page.
+     * @param src Input bytes.
+     * @param srcLength Number of bytes, including any embedded NULs.
+     * @return A string containing one code unit per byte.
+     * @throws cException For an unsupported page with nonempty input.
+     */
     static cString16 toString16(Id id, const uint8* src, uint srcLength);
-    /** @brief Convert a cString16 to bytes (see fromUtf16). */
+
+    /**
+     * @brief Encode an owning UTF-16 string using fromUtf16().
+     * @param id Destination code page.
+     * @param str Input text.
+     * @param defaultChar Replacement byte for unrepresentable code points.
+     * @param bestFit Allow the ASCII substitutions described by fromUtf16().
+     * @param usedDefaultChar Optional flag set if a replacement was needed.
+     * @return Encoded bytes, including any embedded NULs.
+     * @throws cException For an unsupported page.
+     */
     static cNString fromString16(Id id, const cString16& str,
                                  uint8 defaultChar = '?', bool bestFit = false,
                                  bool* usedDefaultChar = NULL);

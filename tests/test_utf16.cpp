@@ -268,6 +268,19 @@ public:
         }
     }
 
+    void test_cp1255()
+    {
+        T(cCodePage::isSupported(1255));
+        const uint8 bytes[] = { 0x41, 0xA4, 0xC0, 0xF9, 0xEC, 0xE5, 0xED, 0xFE };
+        const char16 expected[] = { 0x41, 0x20AA, 0x05B0, 0x05E9, 0x05DC, 0x05D5, 0x05DD, 0x200F };
+        char16 text[8];
+        T(cCodePage::toUtf16(cCodePage::CP1255, bytes, 8, text, 8) == 8);
+        uint8 back[8];
+        T(cCodePage::fromUtf16(cCodePage::CP1255, text, 8, back, 8) == 8);
+        for (uint i = 0; i < 8; i++)
+            T((text[i] == expected[i]) && (back[i] == bytes[i]));
+    }
+
     void test_cp1252()
     {
         const char16* t = cCodePage::getTable(cCodePage::CP1252);
@@ -356,11 +369,99 @@ public:
                                &def) == 6);
         T((out[0] == 'a') && (out[1] == '?'));
         // Unsupported page
-        T(!cCodePage::isSupported(1250) && cCodePage::isSupported(437));
+        T(!cCodePage::isSupported(99999) && cCodePage::isSupported(437));
         bool threw = false;
-        try { cCodePage::getTable((cCodePage::Id)1250); }
+        try { cCodePage::getTable((cCodePage::Id)99999); }
         catch (cException&) { threw = true; }
         T(threw);
+    }
+
+    void test_codepage_tables()
+    {
+        // FNV-1a over each UTF-16 mapping, from CPython codec tables with
+        // the documented Windows undefined-byte policy.
+        struct Expected { uint id; uint32 hash; };
+        const Expected pages[] = {
+            { 437, 0x4D308040u },
+            { 720, 0xCB54144Cu },
+            { 737, 0x3AD06BC2u },
+            { 775, 0xA4ACA300u },
+            { 850, 0xC42996D0u },
+            { 852, 0x4D591DEBu },
+            { 855, 0x7E679CD6u },
+            { 856, 0x75AFF4A5u },
+            { 857, 0x7D837704u },
+            { 858, 0x51D6417Bu },
+            { 860, 0x290581F3u },
+            { 861, 0x6EE79FB7u },
+            { 862, 0xA291C04Eu },
+            { 863, 0x2D304D6Fu },
+            { 864, 0x651B0DD4u },
+            { 865, 0xD7091008u },
+            { 866, 0xC94F511Du },
+            { 869, 0x8C3FB9CBu },
+            { 874, 0x751240D1u },
+            { 1250, 0x46C01BA5u },
+            { 1251, 0x865AEB5Du },
+            { 1252, 0x1F0FB4AFu },
+            { 1253, 0x3F2FCAEBu },
+            { 1254, 0x73AC6D07u },
+            { 1256, 0x84F9EA20u },
+            { 1257, 0x7D2CD804u },
+            { 1258, 0x2B601276u },
+            { 10000, 0x270D7788u },
+            { 10006, 0x3E938A94u },
+            { 10007, 0x0BFEDEE2u },
+            { 10029, 0x10C769FCu },
+            { 10079, 0x230E8E81u },
+            { 10081, 0x4FBE2D24u },
+            { 10082, 0xFBBEFE5Eu },
+            { 20866, 0x415E04A9u },
+            { 21866, 0xED08E93Au },
+            { 28591, 0x90A458C5u },
+            { 28592, 0x070D570Eu },
+            { 28593, 0xDAEFE744u },
+            { 28594, 0xA6FEEF21u },
+            { 28595, 0x258D6261u },
+            { 28596, 0x98E099F9u },
+            { 28597, 0xA1869E7Fu },
+            { 28598, 0xF4599334u },
+            { 28599, 0x87FFE0CAu },
+            { 28600, 0xAB9BC02Eu },
+            { 28601, 0x36727131u },
+            { 28603, 0xD20E6E4Cu },
+            { 28604, 0x4529D464u },
+            { 28605, 0x25CB4D27u },
+            { 28606, 0xD9E65A4Bu },
+        };
+        for (uint p = 0; p < sizeof(pages) / sizeof(pages[0]); p++)
+        {
+            const cCodePage::Id id = (cCodePage::Id)pages[p].id;
+            T(cCodePage::isSupported(pages[p].id));
+            const char16* table = cCodePage::getTable(id);
+            uint32 hash = 2166136261u;
+            for (uint b = 0; b < 256; b++)
+            {
+                const uint8 byte = (uint8)b;
+                char16 decoded = 0;
+                T(cCodePage::toUtf16(id, &byte, 1, &decoded, 1) == 1);
+                T(decoded == table[b]);
+                hash = (hash ^ decoded) * 16777619u;
+                if (decoded != 0xFFFD)
+                {
+                    uint8 encoded = 0;
+                    bool used = true;
+                    T(cCodePage::fromUtf16(id, &decoded, 1, &encoded, 1,
+                                           '?', false, &used) == 1);
+                    T(!used && table[encoded] == decoded);
+                }
+            }
+            T(hash == pages[p].hash);
+        }
+        T(cCodePage::getTable(cCodePage::CP1251)[0xC0] == 0x0410);
+        T(cCodePage::getTable(cCodePage::CP1256)[0xC7] == 0x0627);
+        T(cCodePage::getTable(cCodePage::CP874)[0xA1] == 0x0E01);
+        T(cCodePage::getTable(cCodePage::CP864)[0x25] == 0x066A);
     }
 
     void test_bestFit()
@@ -406,7 +507,9 @@ public:
         test_utf8_buffers();
         test_utf16_to_utf8();
         test_cp1252();
+        test_cp1255();
         test_cp437();
+        test_codepage_tables();
         test_fromUtf16_default();
         test_bestFit();
     }
