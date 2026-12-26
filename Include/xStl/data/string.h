@@ -721,6 +721,11 @@ public:
     virtual void serialize(basicOutput& outputStream) const;
 
 private:
+    // Allocate the final buffer when the caller knows the length and will
+    // fill every character. Keep the normal constructors unambiguous.
+    enum Allocation { SizedBuffer };
+    cString(Allocation, uint length, uint optMem);
+
     // The friend string class testing.
     friend class cTestString;
 

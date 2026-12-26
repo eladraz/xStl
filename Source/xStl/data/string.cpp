@@ -45,6 +45,7 @@
 #include "xStl/data/string.h"
 #include "xStl/data/array.h"
 #include "xStl/data/list.h"
+#include "xStl/utils/algorithm.h"
 
 
 // The default strip in the xStl project
@@ -99,7 +100,7 @@ cString::cString(const char* string,
         // Copy the string
         for (uint i = 0; i < m_stringLength; i++)
         {
-            m_buffer->getBuffer()[i] = (character) string[i];
+            m_buffer->getBuffer()[i] = (character) (unsigned char) string[i];
         }
         // Add the null terminate string
         (*m_buffer)[m_stringLength] = cChar::getNullCharacter();
@@ -149,37 +150,70 @@ cSArray<unichar> cString::getUnicodeString() const
 }
 
 
+cString::cString(Allocation, uint length, uint optMem) :
+    m_buffer(NULL),
+    m_stringLength(length)
+{
+    if (length == MAX_UINT)
+        XSTL_THROW(cException, EXCEPTION_OUT_OF_MEM);
+    m_buffer = new cSArray<character>(length + 1, optMem);
+    (*m_buffer)[length] = cChar::getNullCharacter();
+}
+
 cString::cString(const character ch,
                  uint            optMem /* = DefaultStringPage*/) :
     m_buffer(NULL),
-    m_stringLength(0)
+    m_stringLength(ch != cChar::getNullCharacter() ? 1 : 0)
 {
-    // Init the object
-    createEmptyString(optMem);
-    // Create a minidump array
-    character buf[2] = {ch, cChar::getNullCharacter()};
-    // Use operator = to copy to data (Avoids code-duplication)
-    *this = cString(buf, optMem); // Create a cString with one character
+    m_buffer = new cSArray<character>(m_stringLength + 1, optMem);
+    (*m_buffer)[0] = ch;
+    (*m_buffer)[m_stringLength] = cChar::getNullCharacter();
 }
 
 #ifdef XSTL_UNICODE
 cString::cString(const char ch,
                  uint       optMem /* = DefaultStringPage*/) :
     m_buffer(NULL),
-    m_stringLength(0)
+    m_stringLength(ch != 0 ? 1 : 0)
 {
-    // This could cause serious damage
     ASSERT(ch != cChar::getNullCharacter());
-
-    // Init the object
-    createEmptyString(optMem);
-    // Create a minidump array
-    character buf[2] = {(character)ch, cChar::getNullCharacter()};
-    // Use operator = to copy to data (Avoids code-duplication)
-    *this = cString(buf, optMem); // Create a cString with one character
+    m_buffer = new cSArray<character>(m_stringLength + 1, optMem);
+    (*m_buffer)[0] = (character)(unsigned char)ch;
+    (*m_buffer)[m_stringLength] = cChar::getNullCharacter();
 }
 #endif
 
+template<class Number>
+static cSArray<character>* formatNumber(Number value, bool negative, uint base,
+                                      uint optMem, uint& length)
+{
+    CHECK_MSG((base >= 2) && (base < cChar::getStrlen(cString::m_baseStrip)),
+              XSTL_STRING("cString: Invalid base for the conversion operation."));
+
+    // Base two needs at most one character per bit.
+    character digits[sizeof(Number) * 8 + 1];
+    character* end = digits + sizeof(Number) * 8;
+    character* first = end;
+    *end = cChar::getNullCharacter();
+    do
+    {
+        *--first = cString::m_baseStrip[value % base];
+        value /= base;
+    } while (value);
+    length = (uint)(end - first);
+    if (!negative)
+        return new cSArray<character>(first, length + 1, optMem);
+
+    // The sign may contain multiple characters in a custom digit strip.
+    const uint sign = cChar::getStrlen(cString::m_stringNegativeInteger);
+    if (sign > MAX_UINT - 1 - length)
+        XSTL_THROW(cException, EXCEPTION_OUT_OF_MEM);
+    cSArray<character>* result = new cSArray<character>(sign + length + 1, optMem);
+    cOS::memcpy(result->getBuffer(), cString::m_stringNegativeInteger, sign * sizeof(character));
+    cOS::memcpy(result->getBuffer() + sign, first, (length + 1) * sizeof(character));
+    length += sign;
+    return result;
+}
 
 cString::cString(const int32 number,
                  uint        base   /* = DefaultStringBase*/,
@@ -187,21 +221,11 @@ cString::cString(const int32 number,
     m_buffer(NULL),
     m_stringLength(0)
 {
-    // Init the object
-    createEmptyString(optMem);
-
-    // Convert the number into positive value
-    uint32 nm = t_abs(number);
-
-    /* Check sign */
+    // Unsigned subtraction also handles the most negative signed value.
+    uint32 magnitude = (uint32)number;
     if (number < 0)
-    {
-        concat(m_stringNegativeInteger);
-    }
-
-    /* Convert the number into a string */
-    cString positiveString(nm, base);
-    concat(positiveString);
+        magnitude = 0 - magnitude;
+    m_buffer = formatNumber(magnitude, number < 0, base, optMem, m_stringLength);
 }
 
 cString::cString(const uint32 number,
@@ -210,30 +234,7 @@ cString::cString(const uint32 number,
     m_buffer(NULL),
     m_stringLength(0)
 {
-    ASSERT_MSG(base < cChar::getStrlen(m_baseStrip),
-               XSTL_STRING("cString: There isn't enough strip for the conversion operation."));
-
-    // Init members
-    createEmptyString(optMem);
-
-    uint digit = 0;  // The digit to convert
-    uint x     = 0;  // The left number
-
-    x = number;
-
-    if (number == 0)
-    {
-        *this = cString(m_baseStrip[0]);
-    }
-
-    // Start with converting
-    while (x > 0)
-    {
-        digit = x % base;
-        x     = x / base;
-
-        *this = cString(m_baseStrip[digit]) + *this;
-    }
+    m_buffer = formatNumber(number, false, base, optMem, m_stringLength);
 }
 
 cString::cString(const int64 number,
@@ -242,21 +243,11 @@ cString::cString(const int64 number,
     m_buffer(NULL),
     m_stringLength(0)
 {
-    // Init the object
-    createEmptyString(optMem);
-
-    // Convert the number into positive value
-    uint64 nm = t_abs(number);
-
-    /* Check sign */
+    // Unsigned subtraction also handles the most negative signed value.
+    uint64 magnitude = (uint64)number;
     if (number < 0)
-    {
-        concat(m_stringNegativeInteger);
-    }
-
-    /* Convert the number into a string */
-    cString positiveString(nm, base);
-    concat(positiveString);
+        magnitude = 0 - magnitude;
+    m_buffer = formatNumber(magnitude, number < 0, base, optMem, m_stringLength);
 }
 
 cString::cString(const uint64 number,
@@ -265,33 +256,8 @@ cString::cString(const uint64 number,
     m_buffer(NULL),
     m_stringLength(0)
 {
-    ASSERT_MSG(base < cChar::getStrlen(m_baseStrip),
-               XSTL_STRING("cString: There isn't enough strip for the conversion operation."));
-
-    // Init members
-    createEmptyString(optMem);
-
-    uint digit = 0;  // The digit to convert
-    uint64 x   = 0;  // The left number
-
-    x = number;
-
-    if (number == 0)
-    {
-        *this = cString(m_baseStrip[0]);
-    }
-
-    // Start with converting
-    while (x > 0)
-    {
-        digit = x % base;
-        x     = x / base;
-
-        *this = cString(m_baseStrip[digit]) + *this;
-    }
+    m_buffer = formatNumber(number, false, base, optMem, m_stringLength);
 }
-
-
 
 cString::cString(const cString& other) :
     m_buffer(NULL),
@@ -347,25 +313,12 @@ cString cString::mid(uint index, int size) const
 
 cString cString::part(uint index1, uint index2) const
 {
-    cString ret;
+    if (index2 > m_stringLength) index2 = m_stringLength;
+    if (index1 >= index2) return cString();
 
-    // Check order
-    if (index1 > index2)
-        return ret;
-
-    if (index1 > length()) index1 = length();
-    if (index2 > length()) index2 = length();
-
-    if (index1 == index2)
-        return ret;
-
-    // Create the return string
-    ASSERT(ret.m_buffer != NULL);
-    delete ret.m_buffer;
-    ret.m_buffer = new cSArray<character>(m_buffer->getBuffer() + index1, index2 - index1 + 1, m_buffer->getPageSize());
-    (*ret.m_buffer)[index2 - index1] = 0;
-    ret.rearrangeStringVector();
-
+    uint size = index2 - index1;
+    cString ret(SizedBuffer, size, m_buffer->getPageSize());
+    cOS::memcpy(ret.getBuffer(), getBuffer() + index1, size * sizeof(character));
     return ret;
 }
 
@@ -551,14 +504,13 @@ cString& cString::trimAllSpaces()
 uint cString::find(const cString& string, uint startIndex /* = 0 */) const
 {
     uint i  = startIndex;
-    uint ln = length();
-    uint on = string.length();
-    uint len = (ln - on) + 1;
+    uint ln = m_stringLength;
+    uint on = string.m_stringLength;
 
-    // In case of empty string. Always match
+    // In case of empty string. Always match, but not past the end.
     if (on == 0)
     {
-        return startIndex;
+        return (startIndex > ln) ? ln : startIndex;
     }
 
     // If this string doesn't have at least the number of characters 'string'
@@ -566,20 +518,22 @@ uint cString::find(const cString& string, uint startIndex /* = 0 */) const
     if (ln < on)
         return ln;
 
-    while (i < len)
+    const character* text = getBuffer();
+    const character* needle = string.getBuffer();
+    while (i <= ln - on)
     {
         /* Try to find a match */
-        if ((*m_buffer)[i] == string[0])
+        if (text[i] == needle[0])
         {
             /* Scan the rest of the string */
             uint j;
             for (j = i + 1;
-                 ((j < ln) && (j < i + on) && (string[(int)(j - i)] == (*m_buffer)[j]));
+                 (j < i + on && needle[j - i] == text[j]);
                  j++)
             {
                 /* Match is ok */
             }
-            if (j == i + string.length())
+            if (j == i + on)
                 return i;
         }
         i++;
@@ -592,13 +546,13 @@ uint cString::rfind(const cString& string,
                     uint startIndex) const
 {
     uint i  = startIndex;
-    uint ln = length();
-    uint on = string.length();
+    uint ln = m_stringLength;
+    uint on = string.m_stringLength;
 
-    // In case of empty string. Always match
+    // In case of empty string. Always match, clamped to the string.
     if (on == 0)
     {
-        return startIndex;
+        return (startIndex > ln) ? ln : startIndex;
     }
 
     // If the current string is empty, search failed.
@@ -628,7 +582,7 @@ uint cString::rfind(const cString& string,
             {
                 /* Match is ok */
             }
-            if (j == i + string.length())
+            if (j == i + on)
                 return i;
         }
         // Since i is uint...
@@ -644,15 +598,51 @@ uint cString::rfind(const cString& string,
 cString& cString::replace(const cString& findString,
                           const cString& replaceString)
 {
-    uint pos;
-    while ((pos = find(findString)) != length())
+    const uint needle = findString.m_stringLength;
+    const uint replacement = replaceString.m_stringLength;
+    if (!needle || &findString == &replaceString)
+        return *this;
+
+    const uint first = find(findString);
+    if (first == m_stringLength)
+        return *this;
+
+    // Count non-overlapping matches before allocating. Keep the source
+    // intact until the last copy, since either argument may alias *this.
+    uint size = m_stringLength;
+    if (needle != replacement)
     {
-        // Replace this string
-        *this = left(pos) +
-                replaceString +
-                right(length() - pos - findString.length());
+        uint count = 0;
+        for (uint pos = first; pos != m_stringLength; pos = find(findString, pos + needle))
+            ++count;
+        size -= count * needle;
+        if (replacement > (MAX_UINT - 1 - size) / count)
+            XSTL_THROW(cException, EXCEPTION_OUT_OF_MEM);
+        size += count * replacement;
     }
 
+    cString result(SizedBuffer, size, m_buffer->getPageSize());
+    character* dest = result.getBuffer();
+    uint from = 0;
+    for (uint pos = first; pos != m_stringLength; pos = find(findString, from))
+    {
+        if (pos != from)
+        {
+            cOS::memcpy(dest, getBuffer() + from, (pos - from) * sizeof(character));
+            dest += pos - from;
+        }
+        if (replacement)
+        {
+            cOS::memcpy(dest, replaceString.getBuffer(), replacement * sizeof(character));
+            dest += replacement;
+        }
+        from = pos + needle;
+    }
+    if (from < m_stringLength)
+        cOS::memcpy(dest, getBuffer() + from, (m_stringLength - from) * sizeof(character));
+
+    t_swap(m_buffer, result.m_buffer);
+    t_swap(m_stringLength, result.m_stringLength);
     return *this;
 }
 
@@ -660,17 +650,22 @@ cList<cString> cString::split(const cString& divider) const
 {
     cList<cString> ret;
 
-    uint index     = 0;
-    uint lastIndex = 0;
-
-    do
+    const uint step = divider.m_stringLength;
+    uint index = step ? find(divider) : m_stringLength;
+    if (index == m_stringLength)
     {
-        index = find(divider, (uint)(index + 1));
-        ret.append(part(lastIndex, (uint)index));
-        lastIndex = index + divider.length(); // Ignore the string
+        ret.append(*this);
+        return ret;
     }
-    while ((uint)(index) != length());
 
+    uint from = 0;
+    while (index != m_stringLength)
+    {
+        ret.append(part(from, index));
+        from = index + step;
+        index = find(divider, from);
+    }
+    ret.append(part(from, m_stringLength));
     return ret;
 }
 
@@ -715,10 +710,16 @@ cString cString::pad(const cString& object,
                      uint number,
                      character padding)
 {
-    if (object.length() >= number)
+    const uint size = object.m_stringLength;
+    if (size >= number || padding == cChar::getNullCharacter())
         return object;
 
-    return object + dup(" ", number - object.length());
+    cString result(SizedBuffer, number, object.m_buffer->getPageSize());
+    character* dest = result.getBuffer();
+    cOS::memcpy(dest, object.getBuffer(), size * sizeof(character));
+    for (uint i = size; i < number; ++i)
+        dest[i] = padding;
+    return result;
 }
 
 cString & cString::operator = (const cString& other)

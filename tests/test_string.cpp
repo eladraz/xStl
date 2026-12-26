@@ -197,6 +197,47 @@ public:
         }
     }
 
+    void test_string_buffers()
+    {
+        const cString input("cat");
+        TESTS_ASSERT_EQUAL(cString::pad(input, 5), "cat  ");
+        TESTS_ASSERT_EQUAL(cString::pad(input, 5, XSTL_CHAR('0')), "cat00");
+        TESTS_ASSERT_EQUAL(cString::pad(input, 4, XSTL_CHAR('.')), "cat.");
+        TESTS_ASSERT_EQUAL(cString::pad(input, 2), input);
+        TESTS_ASSERT_EQUAL(cString::pad(input, 10, 0), input);
+        TESTS_ASSERT_EQUAL(cString::pad(cString(), 4096, XSTL_CHAR('x')).length(), 4096);
+        TESTS_ASSERT_EQUAL(input.find("", MAX_UINT), 3);
+        TESTS_ASSERT_EQUAL(input.rfind(""), 3);
+        TESTS_ASSERT_EQUAL(cString((int32)-15, 16), "-F");
+        TESTS_ASSERT_EQUAL(cString((int64)(-9223372036854775807LL - 1)), "-9223372036854775808");
+        TESTS_ASSERT_EQUAL(cString((uint32)0), "0");
+        TESTS_ASSERT_EQUAL(cString((uint32)0xFA, 16), "FA");
+        TESTS_ASSERT_EQUAL(cString((uint64)-1, 2).length(), 64);
+        TESTS_ASSERT_EQUAL(cString((uint64)-1), "18446744073709551615");
+
+        cString text("aaaaa");
+        TESTS_ASSERT_EQUAL(text.replace("aa", "b"), "bba");
+        TESTS_ASSERT_EQUAL(text.replace("b", "bb"), "bbbba");
+        TESTS_ASSERT_EQUAL(text.replace("b", ""), "a");
+        TESTS_ASSERT_EQUAL(text.replace("", "x"), "a");
+        TESTS_ASSERT_EQUAL(text.replace("a", "a"), "a");
+        text = "aba";
+        TESTS_ASSERT_EQUAL(text.replace("a", text), "abababa");
+        TESTS_ASSERT_EQUAL(text.replace(text, "x"), "x");
+
+        cList<cString> words = cString("::a::::").split("::");
+        TESTS_ASSERT_EQUAL(words.length(), 4);
+        cList<cString>::iterator word = words.begin();
+        TESTS_ASSERT_EQUAL(*word, "");
+        ++word;
+        TESTS_ASSERT_EQUAL(*word, "a");
+        ++word;
+        TESTS_ASSERT_EQUAL(*word, "");
+        ++word;
+        TESTS_ASSERT_EQUAL(*word, "");
+        TESTS_ASSERT_EQUAL(input.split("").length(), 1);
+    }
+
     void test_operator_LZ()
     {
         cString temp = XSTL_STRING("TEMP");
@@ -348,6 +389,7 @@ public:
         test_operator_LZ();
         test_find();
         test_split();
+        test_string_buffers();
         test_left();
         test_trim();
         test_case();
