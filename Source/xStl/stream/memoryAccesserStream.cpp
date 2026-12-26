@@ -114,8 +114,9 @@ uint cMemoryAccesserStream::read(void *buffer, const uint length)
 
     uint sread = t_min((m_endAddress - m_filePosition), length);
 
-    // Test that we are not at EOS
-    CHECK(sread != 0);
+    // At EOS a read returns 0, matching the other streams.
+    if (sread == 0)
+        return 0;
 
     // Zero out all fragment blocks
     if (m_ignoreFragments)
@@ -145,8 +146,9 @@ uint cMemoryAccesserStream::write(const void *buffer, const uint length)
 
     uint swrite = t_min((m_endAddress - m_filePosition), length);
 
-    // Test that we are not at EOS
-    CHECK(swrite != 0);
+    // At EOS a write returns 0, matching the other streams.
+    if (swrite == 0)
+        return 0;
 
     // Safe write data
     if (!m_data->write(m_filePosition, buffer, swrite))
