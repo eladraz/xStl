@@ -160,6 +160,7 @@ if (UNIX)
 		Source/xStl/os/UnixOS/unixVirtualMemory.cpp
 		Source/xStl/os/UnixOS/unixPosixPath.cpp
 		Source/xStl/os/UnixOS/unixPosixProcess.cpp
+		Source/xStl/os/UnixOS/unixChildProcess.cpp
 		Source/xStl/os/UnixOS/unixPosixFile.cpp
 		Source/xStl/os/UnixOS/unixPosixSocket.cpp
 		Source/xStl/os/UnixOS/unixPoller.cpp
@@ -186,6 +187,7 @@ if (WIN32)
 		Source/xStl/os/WindowsOS/winVirtualMemory.cpp
 		Source/xStl/os/WindowsOS/winPosixPath.cpp
 		Source/xStl/os/WindowsOS/winPosixProcess.cpp
+		Source/xStl/os/WindowsOS/winChildProcess.cpp
 		Source/xStl/os/WindowsOS/winPoller.cpp
 		Source/xStl/os/WindowsOS/winDynamicLibrary.cpp
 		Source/xStl/os/WindowsOS/winProcessSignals.cpp
@@ -264,4 +266,20 @@ if(XSTL_TLS AND XSTL_TLS_TESTS)
     target_link_libraries(xStlHttpTests xStlcm_static)
     add_test(NAME xStlHttpTests COMMAND ${Python3_EXECUTABLE}
              ${CMAKE_CURRENT_SOURCE_DIR}/tests/httpFixture.py $<TARGET_FILE:xStlHttpTests>)
+endif()
+
+option(XSTL_CHILD_PROCESS_TESTS "Build child process IPC tests" OFF)
+if(XSTL_CHILD_PROCESS_TESTS)
+    enable_testing()
+    add_executable(childProcessWorker tests/childProcessWorker.cpp)
+    target_link_libraries(childProcessWorker xStlcm_static ${CMAKE_DL_LIBS})
+    add_executable(childProcessTests tests/test_childProcess.cpp)
+    target_link_libraries(childProcessTests xStlcm_static ${CMAKE_DL_LIBS})
+    add_dependencies(childProcessTests childProcessWorker)
+    if(WIN32)
+        target_link_libraries(childProcessTests ws2_32 synchronization)
+        target_link_libraries(childProcessWorker ws2_32 synchronization)
+    endif()
+    add_test(NAME childProcess COMMAND childProcessTests)
+    set_tests_properties(childProcess PROPERTIES TIMEOUT 15)
 endif()
