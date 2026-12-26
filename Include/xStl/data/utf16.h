@@ -75,6 +75,14 @@ class cUtf16
 {
 public:
     /**
+     * @brief Encode a native string without an intermediate UTF-16 buffer.
+     * @param text Native text. Wide builds combine UTF-16 surrogate pairs
+     *    or read 32-bit scalar values. Invalid scalars become U+FFFD.
+     * @return UTF-8 bytes in wide builds, or the original bytes in narrow builds.
+     */
+    static cNString toUtf8(const cString& text);
+
+    /**
      * @brief Decode UTF-8 into UTF-16.
      *
      * @param src The UTF-8 bytes (not necessarily NUL-terminated).
@@ -106,7 +114,9 @@ public:
                             bool* invalid = NULL);
 
     /**
-     * @brief Return the number of units of a NUL-terminated UTF-16 string.
+     * @brief Measure a NUL-terminated UTF-16 string.
+     * @param str Input string or NULL.
+     * @return Number of code units before the terminator, or zero for NULL.
      */
     static uint length(const char16* str);
 };
@@ -120,46 +130,109 @@ class cString16
 public:
     /** @brief Construct an empty string. */
     cString16();
-    /** @brief Copy a NUL-terminated UTF-16 string (NULL is the empty string). */
+
+    /**
+     * @brief Copy a NUL-terminated UTF-16 string.
+     * @param str Source string or NULL for an empty string.
+     */
     cString16(const char16* str);
-    /** @brief Copy 'length' units. */
+
+    /**
+     * @brief Copy an explicitly sized sequence, including embedded NULs.
+     * @param str Source buffer or NULL for an empty string.
+     * @param length Number of code units to copy.
+     */
     cString16(const char16* str, uint length);
 
-    /** @brief The number of char16 units (not code points). */
+    /**
+     * @brief Measure the string.
+     * @return Code unit count excluding the final terminator.
+     */
     uint length() const;
     /** @return True when length() == 0. */
     bool isEmpty() const;
-    /** @brief The NUL-terminated buffer. Valid until the string changes. */
+
+    /**
+     * @brief Access the internal UTF-16 storage.
+     * @return NUL-terminated buffer valid until the string changes.
+     */
     const char16* getBuffer() const;
-    /** @brief Unit access. @throws cException if index >= length(). */
+
+    /**
+     * @brief Read one UTF-16 code unit.
+     * @param index Zero-based code unit position.
+     * @return The unit at the requested index.
+     * @throws cException If index is outside the string.
+     */
     char16 operator [] (uint index) const;
 
     /** @brief Remove every unit. */
     void clear();
-    /** @brief Append one unit. */
+
+    /**
+     * @brief Append one UTF-16 code unit.
+     * @param unit Unit to append, including a possible NUL.
+     */
     void append(char16 unit);
-    /** @brief Append 'length' units. */
+
+    /**
+     * @brief Append a sequence that may point into this string.
+     * @param str First unit to copy. NULL has no effect.
+     * @param length Number of code units to copy.
+     * @throws cException If an internal slice exceeds the buffer or the
+     *    resulting size cannot be represented.
+     */
     void append(const char16* str, uint length);
-    /** @brief Append another string. */
+
+    /**
+     * @brief Append another string, including embedded NULs.
+     * @param other String to append. May be this string itself.
+     */
     void append(const cString16& other);
-    /** @brief Append the code point (surrogate pair when above U+FFFF; an
-     *    invalid code point becomes U+FFFD). */
+
+    /**
+     * @brief Append a Unicode scalar as one or two UTF-16 units.
+     * @param codePoint Scalar to encode. Invalid values become U+FFFD.
+     */
     void appendCodePoint(uint32 codePoint);
 
-    /** @return True if both hold the same units. */
+    /**
+     * @brief Compare the complete code unit sequences.
+     * @param other String to compare with this one.
+     * @return True if both strings have identical units.
+     */
     bool operator == (const cString16& other) const;
-    /** @return True if the strings differ. */
+
+    /**
+     * @brief Compare the complete code unit sequences.
+     * @param other String to compare with this one.
+     * @return True if their lengths or units differ.
+     */
     bool operator != (const cString16& other) const;
 
     /**
-     * @brief Decode UTF-8 text (invalid sequences become U+FFFD).
-     * @param invalid Optional: set when something was replaced.
+     * @brief Decode an explicitly sized UTF-8 sequence.
+     * @param utf8 Input bytes, or NULL for an empty string.
+     * @param length Number of input bytes.
+     * @param invalid Optional flag set if a malformed sequence was replaced.
+     * @return Decoded string with U+FFFD for malformed input.
      */
     static cString16 fromUtf8(const char* utf8, uint length,
                               bool* invalid = NULL);
-    /** @brief Decode UTF-8 text held in a cNString. */
+
+    /**
+     * @brief Decode all UTF-8 bytes in a narrow string.
+     * @param utf8 Input bytes, including embedded NULs.
+     * @param invalid Optional flag set if a malformed sequence was replaced.
+     * @return Decoded string with U+FFFD for malformed input.
+     */
     static cString16 fromUtf8(const cNString& utf8, bool* invalid = NULL);
-    /** @brief Encode as UTF-8 (lone surrogates become U+FFFD). */
+
+    /**
+     * @brief Encode the complete string as UTF-8.
+     * @param invalid Optional flag set if an unpaired surrogate was replaced.
+     * @return Encoded bytes with U+FFFD for unpaired surrogates.
+     */
     cNString toUtf8(bool* invalid = NULL) const;
 
 private:

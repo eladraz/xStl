@@ -108,7 +108,54 @@ void putUtf8(Sink<uint8>& out, uint32 cp)
     }
 }
 
+#ifdef XSTL_UNICODE
+// wchar_t holds UTF-16 units on Windows and Unicode scalars on Unix.
+uint encodeNative(const character* src, uint length, uint8* dst, uint capacity)
+{
+    Sink<uint8> out(dst, capacity);
+    for (uint i = 0; i < length; ++i)
+    {
+        uint32 cp = (uint32)src[i];
+        if (sizeof(character) == 2 && cp >= 0xD800 && cp <= 0xDBFF &&
+            i + 1 < length && src[i+1] >= 0xDC00 && src[i+1] <= 0xDFFF)
+            cp = 0x10000 + ((cp - 0xD800) << 10) + (src[++i] - 0xDC00);
+        else if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
+            cp = 0xFFFD;
+        if (out.m_need > MAX_UINT32 - 5)
+        {
+            const uint width = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+            if (out.m_need >= MAX_UINT32 - width)
+                XSTL_THROW(cException, EXCEPTION_OUT_OF_MEM);
+        }
+        putUtf8(out, cp);
+    }
+    return out.m_need;
+}
+#endif
+
 } // anonymous namespace
+
+cNString cUtf16::toUtf8(const cString& text)
+{
+    const character* src = text.getBuffer();
+    const uint length = text.length();
+#ifdef XSTL_UNICODE
+    cNString result;
+    const uint bytes = encodeNative(src, length, NULL, 0);
+    result.changeLength(bytes);
+    if (bytes == length)
+    {
+        // ASCII needs no further decoding.
+        for (uint i = 0; i < length; ++i)
+            result.getBuffer()[i] = (char)src[i];
+    }
+    else
+        encodeNative(src, length, (uint8*)result.getBuffer(), bytes);
+    return result;
+#else
+    return cNString(src, length);
+#endif
+}
 
 uint cUtf16::utf8ToUtf16(const uint8* src, uint srcLength,
                          char16* dst, uint dstCapacity, bool* invalid)
@@ -275,18 +322,28 @@ void cString16::append(const char16* str, uint len)
 {
     if ((str == NULL) || (len == 0))
         return;
-    uint n = length();
+    const uint n = length();
+    if (len > MAX_UINT - n - 1)
+        XSTL_THROW(cException, EXCEPTION_OUT_OF_MEM);
+    // Keep an offset across reallocation. Copy backwards for slices that
+    // include the old terminator, which can overlap the destination.
+    const char16* begin = m_units.getBuffer();
+    const bool alias = str >= begin && str <= begin + n;
+    const uint offset = alias ? (uint)(str - begin) : 0;
+    if (alias && len > n + 1 - offset)
+        XSTL_THROW(cException, EXCEPTION_OUT_OF_RANGE);
     m_units.changeSize(n + len + 1);
-    for (uint i = 0; i < len; i++)
-        m_units[n + i] = str[i];
+    char16* data = m_units.getBuffer();
+    if (alias)
+        str = data + offset;
+    for (uint i = len; i != 0; --i)
+        data[n + i - 1] = str[i - 1];
     m_units[n + len] = 0;
 }
 
 void cString16::append(const cString16& other)
 {
-    // Copy first: 'other' may be this string
-    cString16 copy(other.getBuffer(), other.length());
-    append(copy.getBuffer(), copy.length());
+    append(other.getBuffer(), other.length());
 }
 
 void cString16::appendCodePoint(uint32 codePoint)

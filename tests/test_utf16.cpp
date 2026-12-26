@@ -87,6 +87,18 @@ public:
         b.append(b);
         T(b.length() == 6);
         T(b[2] == 0x20AC && b[5] == 0x20AC && b.getBuffer()[6] == 0);
+        cString16 slice(b);
+        slice.append(slice.getBuffer() + 1, 4);
+        T(slice.length() == 10 && slice[6] == 'i' && slice[7] == 0x20AC);
+        slice.append(slice.getBuffer() + 9, 2);
+        T(slice.length() == 12 && slice[10] == 'i' && slice[11] == 0);
+        T(cUtf16::toUtf8(cString("abc")) == cNString("abc"));
+#ifdef XSTL_UNICODE
+        const character smile16[] = { (character)0xD83D, (character)0xDE00, 0 };
+        const character smile32[] = { (character)0x1F600, 0 };
+        cString smile(sizeof(character) == 2 ? smile16 : smile32);
+        T(cUtf16::toUtf8(smile) == cNString("\xf0\x9f\x98\x80"));
+#endif
         cString16 c(b);
         T(c == b);
         c.appendCodePoint(0x1F600);
