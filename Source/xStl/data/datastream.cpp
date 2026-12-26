@@ -94,7 +94,10 @@ cString HEXNUMBER(uint number)
     if (number < 0x10000)
         return HEXWORD((uint16)number);
 
-    // TODO! 64bit
+#ifndef XSTL_16BIT
+    if (number > MAX_UINT32)
+        return HEXQWORD((uint64)number);
+#endif // XSTL_16BIT
 
     return HEXDWORD((uint32)number);
 }
