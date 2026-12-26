@@ -47,7 +47,12 @@ cHash<IndexType, FieldType>::cHash(uint vectorSize /* = DefaultHashSearch*/) :
     m_vectorSize(vectorSize),
     m_count(0)
 {
-    initHash(vectorSize);
+    // A zero-cell table cannot hash a key (index % 0) and cannot grow.
+    if (m_vectorSize == 0)
+    {
+        m_vectorSize = DefaultHashSearch;
+    }
+    initHash(m_vectorSize);
 }
 
 template <class IndexType, class FieldType>
@@ -246,6 +251,32 @@ const cHash<IndexType, FieldType> & cHash<IndexType, FieldType>::operator =
     }
 
     return *this;
+}
+
+template <class IndexType, class FieldType>
+bool cHash<IndexType, FieldType>::operator == (
+    const cHash<IndexType, FieldType> &other) const
+{
+    if (this == &other)
+        return true;
+    if (m_count != other.m_count)
+    {
+        return false;
+    }
+
+    for (uint i = 0; i < m_hash->getSize(); i++)
+    {
+        for (typename ListType::iterator j = (*m_hash)[i].begin();
+             j != (*m_hash)[i].end(); j++)
+        {
+            const FieldType* value = other.lookup((*j).m_a);
+            if ((value == NULL) || !(*value == (*j).m_b))
+            {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 template <class IndexType, class FieldType>

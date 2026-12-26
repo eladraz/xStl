@@ -39,6 +39,7 @@
  */
 
 #include "xStl/types.h"
+#include "xStl/os/os.h"
 #include "xStl/os/osdef.h"
 #include "xStl/data/array.h"
 #include "xStl/data/list.h"
@@ -57,9 +58,12 @@ uint cHashFunction(const uint32& index, uint range)
 
 uint cHashFunction(const float& index, uint range)
 {
-    // Convert the float bits into number
-    // And then perform the modulo operation.
-    return *((uint *)(&index)) % range;
+    // Signed zero compares equal and must share a bucket.
+    if (index == 0.0f)
+        return 0;
+    uint32 bits = 0;
+    cOS::memcpy(&bits, &index, sizeof(index));
+    return bits % range;
 }
 
 uint cHashFunction(const char* index, uint range)

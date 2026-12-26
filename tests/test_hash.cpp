@@ -293,6 +293,11 @@ public:
 
     void test_lookup()
     {
+        cHash<float, int> positive(7), negative(0);
+        positive.append(0.0f, 1);
+        negative.append(-0.0f, 1);
+        TESTS_ASSERT(positive.hasKey(-0.0f));
+        TESTS_ASSERT(positive == negative);
         cHash<uint32, uint32> hash;
         TESTS_ASSERT(hash.isEmpty());
         TESTS_ASSERT_EQUAL(hash.getSize(), 0);
