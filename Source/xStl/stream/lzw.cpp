@@ -60,7 +60,7 @@ cLZWcompression::cLZWcompression(cSmartPtr<basicIO> stream,
     initSeek();
 
     /* Init the compression table */
-    if (m_bitSize > 8)
+    if (m_bitSize == 0 || m_bitSize > 8)
         XSTL_THROW(cException, EXCEPTION_FORMAT_ERROR);
 
     m_bit_stream = new cBitStream(m_stream);
@@ -124,40 +124,27 @@ void cLZWcompression::seek(const int distance, const basicInput::seekMethod meth
         XSTL_THROW(cException, EXCEPTION_SEEK_ERROR);
     }
 
-    /* Test whether the method is from the beginning of the file */
+    flush();
     if (method == IO_SEEK_SET)
     {
-        /* Start from beginning of the file */
-        cBuffer tempArray;
-
-        flush();
-        m_stream->seek(0, IO_SEEK_SET);  // Go to the beginning of the file
-
-        // Temporary reading of data
-        if (basicInput::pipeRead(tempArray, distance) != (unsigned int)(distance))
-        {
-            XSTL_THROW(cException, EXCEPTION_SEEK_ERROR);
-        }
-
-    } else if ((method == IO_SEEK_CUR) && (distance >= 0))
-    {
-        cBuffer tempArray;
-
-        flush();
-
-        // Temporary reading of data
-
-        if (basicInput::pipeRead(tempArray, distance) != (unsigned int)(distance))
-        {
-            XSTL_THROW(cException, EXCEPTION_SEEK_ERROR);
-        }
-    } else
-    {
-        ASSERT_MSG(FALSE, XSTL_STRING("Invalid seeking method reached"));
-        XSTL_THROW(cException, EXCEPTION_SEEK_ERROR);
+        m_bit_stream->seek(0, IO_SEEK_SET);
+        m_table.changeSize(0);
+        m_read_codes.removeAll();
+        m_io_bits = m_bitSize + 1;
+        m_first_read = true;
+        m_is_eof = false;
     }
 
-    XSTL_THROW(cException, EXCEPTION_SEEK_ERROR);
+    // Skip in bounded chunks even for large uncompressed offsets.
+    uint8 discard[1024];
+    uint remaining = (uint)distance;
+    while (remaining)
+    {
+        const uint chunk = t_min(remaining, (uint)sizeof(discard));
+        if (pipeRead(discard, chunk) != chunk)
+            XSTL_THROW(cException, EXCEPTION_SEEK_ERROR);
+        remaining -= chunk;
+    }
 }
 
 bool cLZWcompression::isEOS()
@@ -186,32 +173,31 @@ uint cLZWcompression::write(const void *buffer, const uint length)
     if (length == 0)
         return 0;
 
-    /* Prepare the reading from the buffer */
-    cBuffer data((uint8 *)buffer, length);
-
-    cMemoryStream mem(data, 0, TRUE);
-    cSmartPtr<basicIO> stream(&mem, SMARTPTR_DESTRUCT_NONE);
-    cBitStream    input_bitstream(stream);
-    bool          found;
-
-    unsigned int number_of_digits = (length * 8) / m_bitSize;
+    // Read packed little-endian symbols directly out of the caller's bytes.
+    const uint8* data = (const uint8*)buffer;
+    const uint mask = (1U << m_bitSize) - 1;
+    uint pending = 0, bits = 0;
+    bool found;
     unsigned int opcode;
     unsigned int pcode;
 
-    /* Take care of the first read */
-    /* The first opcode is a special case */
-    if (m_first_write)
+    uint i = 0;
+    while (i < length || bits >= m_bitSize)
     {
-        m_write_prefix = m_write_suffix = input_bitstream.readBits((uint8)m_bitSize);
-        m_first_write = FALSE;
-    }
-
-
-    /* Write each uint8 */
-    for (unsigned int i = 0; i < (number_of_digits - 1); i++)
-    {
-        /* If the pipe throws an exception then we have a problem */
-        opcode = input_bitstream.readBits((uint8)m_bitSize);
+        if (bits < m_bitSize)
+        {
+            pending |= (uint)data[i++] << bits;
+            bits += 8;
+        }
+        opcode = (unsigned int)(pending & mask);
+        pending >>= m_bitSize;
+        bits -= m_bitSize;
+        if (m_first_write)
+        {
+            m_write_prefix = m_write_suffix = opcode;
+            m_first_write = FALSE;
+            continue;
+        }
         m_write_suffix = opcode;
 
 
@@ -310,9 +296,7 @@ uint cLZWcompression::read(void *buffer, const uint length)
         return 0;
 
     bool isTableHandled = false;
-    cBuffer ldata(length);
-
-    cMemoryStream mem(ldata, 0, TRUE);
+    cMemoryStream mem((uint)0, length, TRUE);
     cSmartPtr<basicIO> stream(&mem, SMARTPTR_DESTRUCT_NONE);
     cBitStream bits_pipe(stream);
 

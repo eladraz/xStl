@@ -140,8 +140,24 @@ public:
     }
 
     // Perform the test
+    void test_lzw_rewind()
+    {
+        cSmartPtr<basicIO> storage(new cMemoryStream());
+        cLZWcompression codec(storage);
+        codec.write("AB", 2);
+        codec.write("CD", 2);
+        codec.seek(0, basicInput::IO_SEEK_SET);
+        char buf[8];
+        TESTS_ASSERT_EQUAL(codec.read(buf, sizeof(buf)), 4);
+        TESTS_ASSERT(buf[0] == 'A' && buf[1] == 'B' && buf[2] == 'C' && buf[3] == 'D');
+        codec.seek(2, basicInput::IO_SEEK_SET);
+        TESTS_ASSERT_EQUAL(codec.read(buf, 1), 1);
+        TESTS_ASSERT_EQUAL(buf[0], 'C');
+    }
+
     virtual void test()
     {
+        test_lzw_rewind();
         // Init random generator.
         for (uint i = 0; i < 100; i++) cOSRand::rand();
 
