@@ -305,6 +305,10 @@ public:
     void test_wildcard()
     {
         // Complete words
+        TESTS_ASSERT(cWildcardMatcher::match("", "**"));
+        TESTS_ASSERT(cWildcardMatcher::match("aBcDe", "a**?cd*", false));
+        TESTS_ASSERT(!cWildcardMatcher::match("blabla1", "blabla"));
+        TESTS_ASSERT(!cWildcardMatcher::match("abc", "*a?"));
         TESTS_ASSERT(cWildcardMatcher::match("blabla", "blabla"));
         TESTS_ASSERT(cWildcardMatcher::match("blabla", "bLaBlA", false));
         TESTS_ASSERT(!cWildcardMatcher::match("blabla", "blaBla"));

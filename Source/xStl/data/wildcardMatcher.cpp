@@ -45,64 +45,37 @@ bool cWildcardMatcher::match(const cString& string,
                              const cString& wildcardPattern,
                              bool isCaseSensitive)
 {
-    // Empty pattern is a special case
-    if (wildcardPattern.length() == 0)
-        return string.length() == 0;
-
-    // Reads all characters until a wildcard character...
-    for (uint i = 0; i < wildcardPattern.length(); i++)
+    const character* input = string.getBuffer();
+    const character* pattern = wildcardPattern.getBuffer();
+    const uint size = string.length(), count = wildcardPattern.length();
+    uint i = 0, j = 0, star = MAX_UINT, retry = 0;
+    while (i < size)
     {
-        character ch = wildcardPattern[i];
-        // Declared for switch '*' stack variables
-        cString newString;
-        cString secondPattern;
-        uint j;
-        switch (ch)
+        if (j < count && pattern[j] == XSTL_CHAR('*'))
         {
-        case XSTL_CHAR('?'):
-            // Must be a character!
-            if (string.length() <= i)
-                return false;
-            break;
-        case XSTL_CHAR('*'):
-            // This is a wildcard at the end: 'blablablabla' and 'bla*'
-            // Eats everything.
-            if (wildcardPattern.length() == (i+1))
+            // Retry only the suffix after the most recent star.
+            star = j++;
+            if (j == count)
                 return true;
-
-            // Test the case: 'blabla' and pattern 'blabla*a'
-            if (string.length() == i)
-                return false;
-
-            // Now the recursive begins...
-            // Get the partial strings 'blabla' and 'a'
-            newString = string.right(string.length() - i);
-            secondPattern = wildcardPattern.right(wildcardPattern.length() - i - 1);
-            // Test all string characters
-            for (j = 0; j < newString.length(); j++)
-            {
-                if (match(newString.right(newString.length() - j),
-                          secondPattern))
-                    return true;
-            }
-            return false;
-            break;
-        default:
-            // Must be equal
-            if (string.length() <= i)
-                return false;
-            if (isCaseSensitive)
-            {
-                if (string[i] != ch)
-                    return false;
-            } else
-            {
-                if (cChar::getUppercase(string[i]) != cChar::getUppercase(ch))
-                    return false;
-            }
+            retry = i;
         }
+        else if (j < count && (pattern[j] == XSTL_CHAR('?') ||
+                 input[i] == pattern[j] ||
+                 (!isCaseSensitive && cChar::getUppercase(input[i]) ==
+                                      cChar::getUppercase(pattern[j]))))
+        {
+            ++i;
+            ++j;
+        }
+        else if (star != MAX_UINT)
+        {
+            i = ++retry;
+            j = star + 1;
+        }
+        else
+            return false;
     }
-
-    // All done!
-    return true;
+    while (j < count && pattern[j] == XSTL_CHAR('*'))
+        ++j;
+    return j == count;
 }
