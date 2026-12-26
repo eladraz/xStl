@@ -49,6 +49,7 @@
 #include "xStl/except/assert.h"
 #include "tests.h"
 #include "xStl/stream/memoryStream.h"
+#include "xStl/stream/bitStream.h"
 #include "xStl/stream/fileStream.h"
 #include "xStl/stream/ioStream.h"
 
@@ -256,8 +257,28 @@ public:
         TESTS_ASSERT_EQUAL(*dst.getStream(), data);
     }
 
+    void test_bit_positions()
+    {
+        cSmartPtr<basicIO> storage(new cMemoryStream());
+        cBitStream bits(storage);
+        bits.writeBits(7, 3);
+        bits.seek(0, basicInput::IO_SEEK_CUR);
+        TESTS_ASSERT_EQUAL(bits.getPointer(), 3);
+        bits.writeBits(31, 5);
+        bits.writeBits(0, 1);
+        bits.flush();
+        bits.seek(-8, basicInput::IO_SEEK_END);
+        TESTS_ASSERT_EQUAL(bits.readBits(8), 0);
+        bits.seek(5, basicInput::IO_SEEK_SET);
+        bits.seek(-2, basicInput::IO_SEEK_CUR);
+        bits.writeBits(0, 2);
+        bits.seek(0, basicInput::IO_SEEK_SET);
+        TESTS_ASSERT_EQUAL(bits.readBits(8), 0xE7);
+    }
+
     virtual void test()
     {
+        test_bit_positions();
         test_copy();
         // Init random generator.
         for (uint i = 0; i < 100; i++) cOSRand::rand();

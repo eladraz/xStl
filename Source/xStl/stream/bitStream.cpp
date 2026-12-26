@@ -62,6 +62,8 @@ void cBitStream::initVars()
 {
     m_read_bit_position = 8;
     m_write_bit_position = 0;
+    m_write_byte = 0;
+    m_read_byte = 0;
 }
 
 void cBitStream::initSeek()
@@ -84,8 +86,9 @@ void cBitStream::flush()
 {
     if (m_write_bit_position > 0)
     {
-        m_stream->write(&m_write_byte, 1);
-        m_write_bit_position = 0;
+        const BYTE byte = m_write_byte;
+        m_write_byte = m_write_bit_position = 0;
+        m_stream->pipeWrite(&byte, 1);
     }
 
     m_stream->flush();
@@ -98,7 +101,16 @@ uint cBitStream::length() const
 
 uint cBitStream::getPointer() const
 {
-    return (m_stream->getPointer() * BITS_IN_BYTE);
+    uint bytePos = m_stream->getPointer();
+    if (m_write_bit_position > 0)
+    {
+        return (bytePos * BITS_IN_BYTE) + m_write_bit_position;
+    }
+    if ((m_read_bit_position < BITS_IN_BYTE) && (bytePos > 0))
+    {
+        return ((bytePos - 1) * BITS_IN_BYTE) + m_read_bit_position;
+    }
+    return bytePos * BITS_IN_BYTE;
 }
 
 void cBitStream::seek(const int distance, const basicInput::seekMethod method)
@@ -108,18 +120,49 @@ void cBitStream::seek(const int distance, const basicInput::seekMethod method)
         XSTL_THROW(cException, EXCEPTION_SEEK_ERROR);
     }
 
-    // Flush the old write operation
-    flush();
-    int bytesSeek = distance / BITS_IN_BYTE;
-    int bitsSeek = distance % BITS_IN_BYTE;
+    if (method == IO_SEEK_CUR)
+    {
+        if (distance == 0)
+            return;
+        // A seek within the current read byte needs no downstream I/O.
+        const int64 bit = (int64)m_read_bit_position + distance;
+        if (m_read_bit_position < BITS_IN_BYTE && bit >= 0 && bit <= BITS_IN_BYTE)
+        {
+            m_read_bit_position = (BYTE)bit;
+            return;
+        }
+    }
 
-    // Seek to the number of bytes
+    // Convert only the sub-byte remainder. Seeking relative to the underlying
+    // byte cursor also works for streams without getPointer() or length().
+    int64 offset = distance;
+    if (method == IO_SEEK_CUR)
+    {
+        if (m_write_bit_position)
+            offset -= BITS_IN_BYTE - m_write_bit_position;
+        else if (m_read_bit_position < BITS_IN_BYTE)
+            offset -= BITS_IN_BYTE - m_read_bit_position;
+        if (canGetPointer && distance < 0 && (uint)(-(int64)distance) > getPointer())
+            XSTL_THROW(cException, EXCEPTION_SEEK_ERROR);
+    }
+    if (method == IO_SEEK_END && canLength && (uint)(-(int64)distance) > length())
+        XSTL_THROW(cException, EXCEPTION_SEEK_ERROR);
+
+    int64 bytes = offset / BITS_IN_BYTE;
+    int bitsSeek = (int)(offset % BITS_IN_BYTE);
+    if (bitsSeek < 0)
+    {
+        --bytes;
+        bitsSeek += BITS_IN_BYTE;
+    }
+    if (m_write_bit_position)
+        flush();
+    m_stream->seek((int)bytes, method);
     initVars();
-    m_stream->seek(bytesSeek, method);
-    readBits((uint8)bitsSeek);
-
-    // TODO! Test this function really carefully!!
-    //       This function is NOT completed.
+    if (bitsSeek > 0)
+    {
+        readBits((uint8)bitsSeek);
+    }
 }
 
 bool cBitStream::isEOS()
@@ -129,6 +172,15 @@ bool cBitStream::isEOS()
 
 uint cBitStream::write(const void *buffer, const uint length)
 {
+    if (length && m_read_bit_position < BITS_IN_BYTE)
+    {
+        // A non-byte-aligned seek has already loaded the target byte.
+        m_stream->seek(-1, IO_SEEK_CUR);
+        m_write_byte = m_read_byte;
+        m_write_bit_position = m_read_bit_position;
+        m_read_bit_position = BITS_IN_BYTE;
+    }
+
     /* Write each bit separately */
     for (unsigned int i = 0; i < length; i++)
     {
@@ -146,8 +198,9 @@ uint cBitStream::write(const void *buffer, const uint length)
         /* Test whether we have a byte 'ready' */
         if (m_write_bit_position == 8)
         {
-            m_stream->pipeWrite(&m_write_byte, 1);
-            m_write_bit_position = 0;
+            const BYTE byte = m_write_byte;
+            m_write_byte = m_write_bit_position = 0;
+            m_stream->pipeWrite(&byte, 1);
         }
     }
     return length;
