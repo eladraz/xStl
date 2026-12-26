@@ -292,39 +292,24 @@ void cRLEcompression::seek(const int distance, const basicInput::seekMethod meth
         XSTL_THROW(cException, EXCEPTION_SEEK_ERROR);
     }
 
-    /* Test whether the method is from the beginning of the file */
+    flush();
     if (method == IO_SEEK_SET)
     {
-        /* Start from beginning of the file */
-        cBuffer temp_array;
-
-        flush();
-        m_stream->seek(0, IO_SEEK_SET);  // Go to the beginning of the file
-
-        // Temporary reading of data
-        if (basicInput::pipeRead(temp_array, distance) != (unsigned int)(distance))
-        {
-            XSTL_THROW(cException, EXCEPTION_SEEK_ERROR);
-        }
-
-    } else if ((method == IO_SEEK_CUR) && (distance >= 0))
-    {
-        cBuffer temp_array;
-
-        flush();
-
-        // Temporary reading of data
-        if (basicInput::pipeRead(temp_array, distance) != (unsigned int)(distance))
-        {
-            XSTL_THROW(cException, EXCEPTION_SEEK_ERROR);
-        }
-    } else
-    {
-        ASSERT_MSG(FALSE, XSTL_STRING("Invalid seeking method reached"));
-        XSTL_THROW(cException, EXCEPTION_SEEK_ERROR);
+        m_stream->seek(0, IO_SEEK_SET);
+        m_r_is_compress = false;
+        m_r_count = 0;
     }
 
-    XSTL_THROW(cException, EXCEPTION_SEEK_ERROR);
+    // Skip in bounded chunks even for large uncompressed offsets.
+    uint8 discard[1024];
+    uint remaining = (uint)distance;
+    while (remaining)
+    {
+        const uint chunk = t_min(remaining, (uint)sizeof(discard));
+        if (pipeRead(discard, chunk) != chunk)
+            XSTL_THROW(cException, EXCEPTION_SEEK_ERROR);
+        remaining -= chunk;
+    }
 }
 
 bool cRLEcompression::isEOS()

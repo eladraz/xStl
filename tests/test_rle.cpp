@@ -220,8 +220,22 @@ public:
     }
 
     // Perform the test
+    void test_rewind()
+    {
+        cSmartPtr<basicIO> storage(new cMemoryStream());
+        cRLEcompression codec(storage);
+        codec.write("ABBBBB", 6);
+        codec.seek(0, basicInput::IO_SEEK_SET);
+        char buf[2];
+        TESTS_ASSERT_EQUAL(codec.read(buf, 2), 2);
+        codec.seek(0, basicInput::IO_SEEK_SET);
+        TESTS_ASSERT_EQUAL(codec.read(buf, 1), 1);
+        TESTS_ASSERT_EQUAL(buf[0], 'A');
+    }
+
     virtual void test()
     {
+        test_rewind();
         // Init random generator.
         for (uint i = 0; i < 100; i++) cOSRand::rand();
         // Start tests
