@@ -31,11 +31,11 @@ SEARCH_INCLUDES        = YES
 
 #---------------------------------------------------------------------------
 # Preprocessing. The platform macros are predefined so that the Windows-only
-# headers and the Unicode / 64-bit variants of the API appear in the reference.
+# headers, optional clients and Unicode / 64-bit APIs appear in the reference.
 #---------------------------------------------------------------------------
 ENABLE_PREPROCESSING   = YES
 MACRO_EXPANSION        = NO
-PREDEFINED             = WIN32 XSTL_UNICODE XSTL_64BIT DOXYGEN
+PREDEFINED             = WIN32 XSTL_UNICODE XSTL_64BIT DOXYGEN XSTL_ICU=1
 
 #---------------------------------------------------------------------------
 # Extraction

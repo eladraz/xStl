@@ -133,6 +133,12 @@ Use `cString16` for Unicode text. The built-in `cCodePage` converts between
 UTF-16 and 52 single-byte encodings. See `Include/xStl/data/codepage.h` for
 the numeric IDs. These tables require no runtime dependencies.
 
+For named multibyte encodings, install ICU and configure CMake with
+`-DXSTL_ICU=ON`. The optional `cTextCodec` converts between UTF-16 and
+ICU encodings such as Shift_JIS, Big5, GB18030 and EUC-KR. Malformed input
+and unrepresentable characters fail conversion. The destination is preserved
+on failure. Run `ctest --test-dir build -R xStlCodecTests` after building.
+
 API Documentation
 =================
 The API reference is generated with [Doxygen](https://www.doxygen.nl/) from the

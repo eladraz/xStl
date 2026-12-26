@@ -213,3 +213,21 @@ endif()
 
 add_definitions(-DXSTL_UNICODE)
 add_definitions(-D_UNICODE)
+
+option(XSTL_ICU "Build ICU-backed multibyte text codecs" OFF)
+if(XSTL_ICU)
+	find_package(ICU COMPONENTS uc REQUIRED)
+	enable_testing()
+	# The source list is shared by the static and shared targets above. Add the
+	# optional implementation to both without changing default xStl builds.
+	foreach(lib xStlcm_static xStlcm)
+		if(TARGET ${lib})
+			target_sources(${lib} PRIVATE Source/xStl/data/textCodec.cpp)
+			target_link_libraries(${lib} ICU::uc)
+			target_compile_definitions(${lib} PUBLIC XSTL_ICU=1)
+		endif()
+	endforeach()
+	add_executable(xStlCodecTests tests/test_textCodec.cpp)
+	target_link_libraries(xStlCodecTests xStlcm_static)
+	add_test(NAME xStlCodecTests COMMAND xStlCodecTests)
+endif()
