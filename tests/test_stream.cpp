@@ -50,6 +50,7 @@
 #include "tests.h"
 #include "xStl/stream/memoryStream.h"
 #include "xStl/stream/bitStream.h"
+#include "xStl/stream/cacheStream.h"
 #include "xStl/stream/fileStream.h"
 #include "xStl/stream/ioStream.h"
 
@@ -276,8 +277,27 @@ public:
         TESTS_ASSERT_EQUAL(bits.readBits(8), 0xE7);
     }
 
+    void test_cache_position()
+    {
+        cSmartPtr<basicIO> storage(new cMemoryStream());
+        storage->pipeWrite("abcd", 4);
+        storage->seek(0, basicInput::IO_SEEK_SET);
+        cCacheStream cache(storage, 4, 4);
+        char ch;
+        TESTS_ASSERT_EQUAL(cache.read(&ch, 1), 1);
+        TESTS_ASSERT(!cache.isEOS());
+        TESTS_ASSERT_EQUAL(cache.getPointer(), 1);
+        cache.write("X", 1);
+        cache.flush();
+        TESTS_ASSERT_EQUAL(storage->length(), 4);
+        storage->seek(1, basicInput::IO_SEEK_SET);
+        TESTS_ASSERT_EQUAL(storage->read(&ch, 1), 1);
+        TESTS_ASSERT_EQUAL(ch, 'X');
+    }
+
     virtual void test()
     {
+        test_cache_position();
         test_bit_positions();
         test_copy();
         // Init random generator.

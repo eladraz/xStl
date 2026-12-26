@@ -217,7 +217,8 @@ private:
      * @brief How many bytes there are inside the caching queues.
      */
     uint m_readUse;
-    uint m_writeUse;
+    void drainWrites();
+    void rewindReads();
 };
 
 
