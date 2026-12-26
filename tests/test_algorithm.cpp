@@ -45,6 +45,8 @@
 #include "xStl/utils/stableSort.h"
 #include "../../xStl/tests/tests.h"
 
+#include "xStl/data/graph.h"
+
 class cTestAlgorithm : public cTestObject
 {
 public:
@@ -368,8 +370,22 @@ public:
         TESTS_ASSERT(t_isSorted(hay, hay));
     }
 
+    void test_graph_copy()
+    {
+        cGraph<int, int> graph(4);
+        graph.addNode(1, 10);
+        graph.addNode(2, 20);
+        graph.connectNodes(1, 2);
+        const cGraph<int, int>& source = graph;
+        cGraph<int, int> copy(source);
+        TESTS_ASSERT(*copy.getNode(1)->getNeighbors().begin() == copy.getNode(2));
+        graph = copy;
+        TESTS_ASSERT(*graph.getNode(2)->getNeighbors().begin() == graph.getNode(1));
+    }
+
     virtual void test()
     {
+        test_graph_copy();
         test_sort_random();
         test_sort_patterns();
         test_sort_heap_fallback();

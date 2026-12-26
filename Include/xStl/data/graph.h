@@ -43,6 +43,7 @@
 #include "xStl/except/assert.h"
 #include "xStl/data/list.h"
 #include "xStl/data/setArray.h"
+#include "xStl/data/treeMap.h"
 
 #ifdef XSTL_WINDOWS
     // Template classes might not use all the local functions the interface has
@@ -278,6 +279,13 @@ public:
     cGraph(const cGraph<T,S> &other);
 
     /**
+     * @brief Replace this graph with an independent copy.
+     * @param other Graph supplying the nodes, edges and color count.
+     * @return A reference to this graph. Copied edges refer to its own nodes.
+     */
+    cGraph& operator=(const cGraph& other);
+
+    /**
      * @brief Add a node to the graph.
      *
      * @param id The unique identifier of the new node.
@@ -352,11 +360,19 @@ public:
      */
     cList<GraphNode<T,S> >& getNodes();
 
+    /**
+     * @brief Return the list of nodes in the graph.
+     *
+     * @return The list of nodes in the graph.
+     */
+    const cList<GraphNode<T,S> >& getNodes() const;
+
 private:
     /**
      * @brief List of nodes in the graph
      */
     cList<GraphNode<T,S> > m_nodes;
+    void rebindEdges(const cGraph& other);
 
     /**
      * @brief Number of possible colors

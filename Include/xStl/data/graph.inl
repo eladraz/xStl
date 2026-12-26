@@ -48,9 +48,42 @@ cGraph<T,S>::~cGraph()
 }
 
 template <class T, class S>
-cGraph<T,S>::cGraph(const cGraph<T,S> &other)
+cGraph<T,S>::cGraph(const cGraph<T,S> &other) :
+	m_nodes(other.m_nodes),
+	m_numberOfPossibleColors(other.m_numberOfPossibleColors)
 {
-	m_nodes = other.getNodes();
+	rebindEdges(other);
+}
+
+template <class T, class S>
+cGraph<T,S>& cGraph<T,S>::operator=(const cGraph& other)
+{
+	if (this != &other)
+	{
+		m_nodes = other.m_nodes;
+		m_numberOfPossibleColors = other.m_numberOfPossibleColors;
+		rebindEdges(other);
+	}
+	return *this;
+}
+
+template <class T, class S>
+void cGraph<T,S>::rebindEdges(const cGraph& other)
+{
+	// Reuse the copied adjacency lists, including duplicate edges. Index the
+	// source nodes once instead of scanning the whole graph for each edge.
+	typedef GraphNode<T,S> Node;
+	typedef typename cList<Node>::iterator Iterator;
+	cTreeMap<const Node*, Node*> copies;
+	Iterator src = other.m_nodes.begin();
+	for (Iterator dst = m_nodes.begin(); dst != m_nodes.end(); ++dst, ++src)
+		copies.append(&*src, &*dst);
+	for (Iterator dst = m_nodes.begin(); dst != m_nodes.end(); ++dst)
+	{
+		cList<Node*>& edges = (*dst).getNeighbors();
+		for (typename cList<Node*>::iterator e = edges.begin(); e != edges.end(); ++e)
+			*e = copies[*e];
+	}
 }
 
 template <class T, class S>
@@ -182,6 +215,12 @@ GraphNode<T,S>* cGraph<T,S>::getNode(const T& id) const
 
 template <class T, class S>
 cList<GraphNode<T,S> >& cGraph<T,S>::getNodes()
+{
+	return m_nodes;
+}
+
+template <class T, class S>
+const cList<GraphNode<T,S> >& cGraph<T,S>::getNodes() const
 {
 	return m_nodes;
 }
