@@ -85,8 +85,14 @@ uint basicInput::pipeRead(void *buffer, const uint length)
         leftSize -= bytesReadAtOnce;
         bytesRead   += bytesReadAtOnce;
 
+        // A zero-length read without EOS (timeout, would-block) must not spin.
+        if (bytesReadAtOnce == 0)
+        {
+            return bytesRead;
+        }
+
         // Test whether we reached the end of the stream
-        if (isEOS())
+        if (leftSize && isEOS())
         {
             return bytesRead;
         }
@@ -518,6 +524,12 @@ void basicOutput::pipeWrite(const void *buffer, const uint length)
     {
         writtenAtOnce = write(array, bufferLength);
 
+        // A zero-length write cannot make progress (full fixed stream, timeout).
+        if (writtenAtOnce == 0)
+        {
+            XSTL_THROW(cException, EXCEPTION_WRITE_ERROR);
+        }
+
         // Increase buffer position
         array+= writtenAtOnce;
         bufferLength-= writtenAtOnce;
@@ -699,15 +711,22 @@ void basicOutput::streamWriteRemoteAddress(const remoteAddressNumericValue& addr
 
 void basicIO::copyStream(basicOutput& destination, basicInput& source)
 {
-    uint read;
+    if (source.isEOS())
+        return;
+    // Reuse the same allocation for every block, including the last short read.
+    const uint size = source.getPipeReadBestRequest();
+    cBuffer data(size);
     do
     {
-        cBuffer data;
-        ASSERT(source.isEOS());
-        read = source.pipeRead(data, source.getPipeReadBestRequest());
-        if (read > 0)
-            destination.pipeWrite(data, read);
-    } while ((read > 0) && (!source.isEOS()));
+        const uint count = source.pipeRead(data.getBuffer(), size);
+        if (count == 0)
+        {
+            if (!source.isEOS())
+                XSTL_THROW(cException, EXCEPTION_READ_ERROR);
+            break;
+        }
+        destination.pipeWrite(data.getBuffer(), count);
+    } while (!source.isEOS());
 }
 
 // gcc workaround. gcc can't access internal functions of a declared class

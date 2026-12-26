@@ -242,8 +242,23 @@ public:
     }
 
     // Perform the test
+    void test_copy()
+    {
+        cMemoryStream src, dst;
+        basicIO::copyStream(dst, src);
+        TESTS_ASSERT_EQUAL(dst.length(), 0);
+        cBuffer data(8201);
+        for (uint i = 0; i < data.getSize(); ++i)
+            data[i] = (uint8)i;
+        src.pipeWrite(data.getBuffer(), data.getSize());
+        src.seek(0, basicInput::IO_SEEK_SET);
+        basicIO::copyStream(dst, src);
+        TESTS_ASSERT_EQUAL(*dst.getStream(), data);
+    }
+
     virtual void test()
     {
+        test_copy();
         // Init random generator.
         for (uint i = 0; i < 100; i++) cOSRand::rand();
 
