@@ -67,6 +67,7 @@ cFileStream::cFileStream(const cString& filename,
 cFileStream::cFileStream(const cFilePtr& filePtr) :
     m_file(filePtr)
 {
+    initSeek();
 }
 
 void cFileStream::initSeek()
