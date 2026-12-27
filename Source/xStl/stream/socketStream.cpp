@@ -48,6 +48,8 @@
 #include "xStl/stream/basicIO.h"
 #include "xStl/stream/socketStream.h"
 #include "xStl/stream/traceStream.h"
+#include "xStl/data/utf16.h"
+#include "xStl/data/nstring.h"
 
 #if defined(XSTL_WINDOWS)
 #pragma comment(lib, "ws2_32.lib")
@@ -62,6 +64,18 @@
 #include <string.h>
 #define SO_DONTLINGER   (unsigned int)(~SO_LINGER)
 #endif
+
+// FD_SET writes past the fd_set when the descriptor is >= FD_SETSIZE.
+static void setSocketFd(SOCKET handle, fd_set* set)
+{
+#ifdef XSTL_LINUX
+    if ((handle < 0) || (handle >= FD_SETSIZE))
+    {
+        XSTL_THROW(cSocketException, SOCKETEXCEPTION_NOT_INIT);
+    }
+#endif
+    FD_SET(handle, set);
+}
 
 /*
 * The default timeout values.
@@ -365,6 +379,69 @@ void cSocketStream::setCloseOnExec(bool enable)
     }
 }
 
+#ifndef XSTL_CE
+void cSocketStream::resolveTcp(const cString& host, uint16 port, cArray<TcpAddress>& addresses)
+{
+    socketInitSingleton::GetHandle().init();
+    addrinfo hints = {};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_protocol = IPPROTO_TCP;
+    hints.ai_flags = AI_NUMERICSERV;
+    addrinfo* first = NULL;
+    const cNString hostUtf8 = cUtf16::toUtf8(host);
+    if (getaddrinfo(hostUtf8.getBuffer(),
+                    cString(uint32(port)).getASCIIstring().getBuffer(), &hints, &first) != 0)
+        return;
+    // Preserve the resolver's order. Copy each address into the result
+    // because freeaddrinfo() releases the storage behind ai_addr.
+    XSTL_TRY
+    {
+        for (addrinfo* item = first; item != NULL; item = item->ai_next)
+        {
+            TcpAddress endpoint = {};
+            if ((item->ai_family != AF_INET && item->ai_family != AF_INET6) ||
+                item->ai_addrlen > sizeof(endpoint.address)) continue;
+            endpoint.length = static_cast<uint>(item->ai_addrlen);
+            cOS::memcpy(&endpoint.address, item->ai_addr, endpoint.length);
+            addresses.append(endpoint);
+        }
+    }
+    XSTL_CATCH_ALL
+    {
+        freeaddrinfo(first);
+        XSTL_RETHROW;
+    }
+    freeaddrinfo(first);
+}
+#endif
+
+bool cSocketStream::startConnect(const SOCKADDR* name, unsigned int size)
+{
+    if (!m_isInit) XSTL_THROW(cSocketException, SOCKETEXCEPTION_NOT_INIT);
+    if (::connect(m_handle, name, size) == 0) return true;
+#if defined(XSTL_WINDOWS)
+    if (lastSocketError() == WSAEWOULDBLOCK) return false;
+#else
+    if (lastSocketError() == EINPROGRESS) return false;
+#endif
+    XSTL_THROW(cSocketException, SOCKETEXCEPTION_CONNECT);
+}
+
+bool cSocketStream::finishConnect() const
+{
+    // Write readiness signals completion even when the connection failed.
+    // Read SO_ERROR once to obtain the result of the pending connect.
+    int error = 0;
+#if defined(XSTL_WINDOWS)
+    int size = sizeof(error);
+#else
+    socklen_t size = sizeof(error);
+#endif
+    return m_isInit && getsockopt(m_handle, SOL_SOCKET, SO_ERROR,
+                                  (char*)&error, &size) == 0 && error == 0;
+}
+
 void cSocketStream::connect(LPSOCKADDR name, unsigned int size)
 {
     // Perform the socket call
@@ -460,7 +537,7 @@ uint cSocketStream::length() const
         fd_set  readfds;
         TIMEVAL timeout = {0,0}; /* Don't wait */
         FD_ZERO(&readfds);
-        FD_SET (m_handle, &readfds);
+        setSocketFd(m_handle, &readfds);
         select((int)(m_handle) + 1, &readfds, NULL, NULL, &timeout);
         if (FD_ISSET(m_handle, &readfds))
         {
@@ -493,14 +570,15 @@ uint cSocketStream::write(const void *buffer, const uint length)
         // Write FD
         fd_set writefd;
         FD_ZERO(&writefd);
-        FD_SET (m_handle, &writefd);
+        setSocketFd(m_handle, &writefd);
 
         // Error FD
         fd_set errorfd;
         FD_ZERO(&errorfd);
-        FD_SET (m_handle, &errorfd);
+        setSocketFd(m_handle, &errorfd);
 
-        select((int)(m_handle) + 1, NULL, &writefd, &errorfd, &m_writeTimeout);
+        TIMEVAL writeTimeout = m_writeTimeout;
+        select((int)(m_handle) + 1, NULL, &writefd, &errorfd, &writeTimeout);
         if (m_isClosed || FD_ISSET(m_handle, &errorfd))
         {
             // An error occurred or the socket closed
@@ -537,14 +615,15 @@ uint cSocketStream::read(void *buffer, const uint length)
 
     fd_set readfd ;
     FD_ZERO(&readfd);
-    FD_SET (m_handle, &readfd);
+    setSocketFd(m_handle, &readfd);
 
     // Error FD
     fd_set errorfd;
     FD_ZERO(&errorfd);
-    FD_SET (m_handle, &errorfd);
+    setSocketFd(m_handle, &errorfd);
 
-    select((int)(m_handle) + 1, &readfd, NULL, &errorfd, &m_readTimeout);
+    TIMEVAL readTimeout = m_readTimeout;
+    select((int)(m_handle) + 1, &readfd, NULL, &errorfd, &readTimeout);
     if (m_isClosed || FD_ISSET(m_handle, &errorfd))
     {
         // An error occurred or the socket closed
@@ -721,7 +800,7 @@ bool cSocketStream::isEOS()
 {
     fd_set errorfd;
     FD_ZERO(&errorfd);
-    FD_SET (m_handle, &errorfd);
+    setSocketFd(m_handle, &errorfd);
     TIMEVAL zero_time = {0,1};
     select((int)(m_handle) + 1, NULL, NULL, &errorfd, &zero_time);
     if (FD_ISSET(m_handle, &errorfd))
@@ -737,7 +816,7 @@ bool cSocketStream::isEOS()
     // Readable with nothing to read: the peer closed the connection
     fd_set readfd;
     FD_ZERO(&readfd);
-    FD_SET (m_handle, &readfd);
+    setSocketFd(m_handle, &readfd);
     TIMEVAL now = {0,0};
     if (select((int)(m_handle) + 1, &readfd, NULL, NULL, &now) > 0)
     {

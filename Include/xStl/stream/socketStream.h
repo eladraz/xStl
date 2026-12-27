@@ -235,13 +235,15 @@ public:
     void close();
 
     /**
-     * @brief True if the socket was created (and not closed).
+     * @brief Check whether this object holds a socket.
+     * @return True from creation until close().
      */
     bool isOpen() const { return m_isInit; }
 
     /**
      * @brief Switch the socket into (or out of) non-blocking mode.
      *
+     * @param enable True for nonblocking operations, false for blocking I/O.
      * @throws cSocketException (SOCKETEXCEPTION_OPTION_FAILED) on failure.
      */
     void setNonBlocking(bool enable);
@@ -250,6 +252,7 @@ public:
      * @brief Set or clear close-on-exec (the socket is not inherited by
      *    child processes).
      *
+     * @param enable True to prevent inheritance across execution.
      * @throws cSocketException (SOCKETEXCEPTION_OPTION_FAILED) on failure.
      */
     void setCloseOnExec(bool enable);
@@ -257,6 +260,8 @@ public:
     /**
      * @brief Receive up to @a length bytes; returns at once (no timeout).
      *
+     * @param buffer Writable storage for the received bytes.
+     * @param length Maximum transfer size in bytes.
      * @return The number of bytes received (> 0); 0 when the peer closed the
      *    connection (after which isEOS() is true); IO_WOULD_BLOCK when the
      *    socket is non-blocking and nothing is available.
@@ -267,6 +272,8 @@ public:
     /**
      * @brief Send up to @a length bytes; returns at once (no timeout).
      *
+     * @param buffer Source bytes to send.
+     * @param length Maximum transfer size in bytes.
      * @return The number of bytes sent, or IO_WOULD_BLOCK.
      * @throws cSocketException (SOCKETEXCEPTION_WRITE_FAILED) on other errors.
      */
@@ -313,6 +320,43 @@ public:
      * @throws cSocketException (Connect) in case of error.
      */
     void connect(const cSockAddr& addr);
+
+    /**
+     * @brief Start connecting a nonblocking socket to a peer.
+     * @param name IPv4 or IPv6 socket address, including the port.
+     * @param size Address length in bytes.
+     * @return True on immediate success. If false, wait for write readiness
+     *    and call finishConnect() once to obtain the result.
+     * @throws cSocketException If the socket is closed or connection setup fails.
+     */
+    bool startConnect(const SOCKADDR* name, unsigned int size);
+
+#ifndef XSTL_CE
+    /**
+     * @brief Store one resolved TCP endpoint for startConnect().
+     */
+    struct TcpAddress
+    {
+        sockaddr_storage address; ///< IPv4 or IPv6 address with port.
+        uint length;              ///< Number of valid address bytes.
+    };
+
+    /**
+     * @brief Resolve TCP endpoints synchronously with the system resolver.
+     * @param host Host name or unbracketed IP address.
+     * @param port Service port in host byte order.
+     * @param addresses Receives new endpoints in resolver order. Existing
+     *    entries are preserved. A failed lookup appends no entries.
+     */
+    static void resolveTcp(const cString& host, uint16 port, cArray<TcpAddress>& addresses);
+#endif
+
+    /**
+     * @brief Read the pending connection result once after write readiness.
+     * @return True if the socket is open and the pending socket error is
+     *    zero. A failed status query also returns false.
+     */
+    bool finishConnect() const;
 
     /**
      * @brief Associate address to this socket pre-connection.
