@@ -109,6 +109,12 @@ CRC64::CRC64()
     reset();
 }
 
+CRC64::CRC64(const CRC64& other)
+{
+    CRC64Tables::getInstance();
+    m_value = other.m_value;
+}
+
 uint64 CRC64::getValue()
 {
     return m_value;
@@ -189,5 +195,5 @@ uint CRC64::getDigestLength()
 
 cSmartPtr<cDigest> CRC64::clone()
 {
-    return cSmartPtr<cDigest>(new CRC64());
+    return cSmartPtr<cDigest>(new CRC64(*this));
 }

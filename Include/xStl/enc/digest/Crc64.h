@@ -54,6 +54,12 @@ public:
     CRC64();
 
     /**
+     * @brief Copy the current CRC state.
+     * @param other Calculator whose accumulated value to copy.
+     */
+    CRC64(const CRC64& other);
+
+    /**
      * @see cDigest::reset
      */
     virtual void reset();
