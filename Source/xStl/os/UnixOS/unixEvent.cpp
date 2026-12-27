@@ -75,7 +75,8 @@ void cEvent::setEvent()
 {
     pthread_mutex_lock(&m_handle.mutex);
     m_handle.triggered = true;
-    pthread_cond_signal(&m_handle.cond);
+    // Manual-reset event: every waiter must observe the set state.
+    pthread_cond_broadcast(&m_handle.cond);
     pthread_mutex_unlock(&m_handle.mutex);
 }
 
