@@ -46,6 +46,7 @@
 #include "xStl/os/os.h"
 #include "xStl/os/osdef.h"
 #include "xStl/os/file.h"
+#include "xStl/data/utf16.h"
 #include "xStl/os/fileException.h"
 
 #ifndef XSTL_LINUX
@@ -62,7 +63,6 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <errno.h>
-
 
 /*
  * Open the file without throwing. Returns INVALID_FILE_HANDLE on failure and
@@ -89,35 +89,24 @@ static int openFileHandle(const cString& filename, const uint flags)
     if (flags & cFile::APPEND)
         o_flags|= O_APPEND;
 
-    // fill in the dwSharedMode variable
-    //if (flags & SHARE_READ)
-    //if (flags & SHARE_WRITE)
-
-    // fill in the dwCreationDisposition variable
-    int handle = INVALID_FILE_HANDLE;
+    const cNString path = cUtf16::toUtf8(filename);
     if (flags & cFile::CREATE)
     {
-        if (flags & cFile::APPEND)
+        // O_TRUNC requires write access. Keep CREATE with a read-only
+        // result working without relying on O_RDONLY | O_TRUNC.
+        if (!(flags & (cFile::APPEND | cFile::WRITE | cFile::READWRITE)))
         {
-            // Append keeps the content, so create the file only when missing
-            handle = ::open(filename.getASCIIstring().getBuffer(),
-                            o_flags | O_CREAT, 0666);
-        } else
-        {
-            // Create the file and reopen it. The above method doesn't seem to
-            // work on Ubuntu
-            FILE* file = fopen(filename.getASCIIstring().getBuffer(), "w+");
-            if (file != NULL)
-            {
-                fclose(file);
-                handle = ::open(filename.getASCIIstring().getBuffer(), o_flags);
-            }
+            int created = ::open(path.getBuffer(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+            if (created < 0)
+                return INVALID_FILE_HANDLE;
+            ::close(created);
+            return ::open(path.getBuffer(), o_flags);
         }
-    } else
-    {
-        handle = ::open(filename.getASCIIstring().getBuffer(), o_flags);
+        o_flags |= O_CREAT;
+        if (!(flags & cFile::APPEND))
+            o_flags |= O_TRUNC;
     }
-    return handle;
+    return ::open(path.getBuffer(), o_flags, 0666);
 }
 
 cFile::cFile(const cString& filename,
@@ -176,7 +165,7 @@ bool cFile::isFileExist(const cString& filename)
 {
     // Check if the file exists
     struct stat st;
-    if (stat(filename.getASCIIstring().getBuffer(), &st) == 0)
+    if (stat(cUtf16::toUtf8(filename).getBuffer(), &st) == 0)
     {
         // Return true on all types of files/devices except directories
         return !S_ISDIR(st.st_mode);
@@ -187,13 +176,13 @@ bool cFile::isFileExist(const cString& filename)
 
 bool cFile::deleteFile(const cString& filename)
 {
-    return (::unlink(filename.getASCIIstring().getBuffer()) == 0);
+    return (::unlink(cUtf16::toUtf8(filename).getBuffer()) == 0);
 }
 
 bool cFile::renameFile(const cString& from, const cString& to)
 {
-    return (::rename(from.getASCIIstring().getBuffer(),
-                     to.getASCIIstring().getBuffer()) == 0);
+    return (::rename(cUtf16::toUtf8(from).getBuffer(),
+                     cUtf16::toUtf8(to).getBuffer()) == 0);
 }
 
 bool cFile::isTerminal(StandardStream stream)
@@ -285,15 +274,15 @@ uint cFile::read(void *buffer, const uint length)
     ASSERT(isOpen());
     CHECK(m_isReadable);
 
-    DWORD bytesRead = ::read(m_handle, buffer, length);
+    ssize_t bytesRead = ::read(m_handle, buffer, length);
 
     // Test for errors
-    if (bytesRead == ((DWORD)-1))
+    if (bytesRead < 0)
     {
         XSTL_THROW(cFileException, XSTL_STRING("Reading from file failed."));
     }
 
-    return bytesRead;
+    return (uint)bytesRead;
 }
 
 uint cFile::write(const void *buffer, const uint length)
@@ -301,14 +290,14 @@ uint cFile::write(const void *buffer, const uint length)
     ASSERT(isOpen());
     CHECK(m_isWriteable);
 
-    DWORD written = ::write(m_handle, buffer, length);
-    if (written == ((DWORD)-1))
+    ssize_t written = ::write(m_handle, buffer, length);
+    if (written < 0)
     {
         /* There was an error */
         XSTL_THROW(cFileException, XSTL_STRING("Writing to file failed."));
     }
 
-    return written;
+    return (uint)written;
 }
 
 void cFile::writeAll(const void *buffer, const uint length)
@@ -341,26 +330,19 @@ uint cFile::length() const
 {
     ASSERT(isOpen());
 
+    // One metadata query leaves the shared file position untouched.
+    struct stat info;
+    if (fstat(m_handle, &info) == 0 && S_ISREG(info.st_mode))
+        return (uint)info.st_size;
 
-    /* Linux version */
-    DWORD fileLength;
-    DWORD fileOffset = lseek(m_handle, 0, SEEK_CUR);
-
-    /* Seek to the end */
-    if ((fileLength = lseek(m_handle, 0, SEEK_END)) == 0)
-    {
-        XSTL_THROW(cFileException, XSTL_STRING(
-            "Unable to get the file size (cannot set back head location)"));
-    }
-
-    /* Seek back to the file location */
-    if (lseek(m_handle, fileOffset, SEEK_SET) == -1)
-    {
-        XSTL_THROW(cFileException,
-            XSTL_STRING("Unable to get the file size (cannot set back head location)"));
-    }
-
-    return fileLength;
+    // Preserve the existing behavior for seekable devices.
+    const off_t position = lseek(m_handle, 0, SEEK_CUR);
+    if (position == (off_t)-1)
+        XSTL_THROW(cFileException, XSTL_STRING("Unable to get the file position"));
+    const off_t end = lseek(m_handle, 0, SEEK_END);
+    if (end == (off_t)-1 || lseek(m_handle, position, SEEK_SET) == (off_t)-1)
+        XSTL_THROW(cFileException, XSTL_STRING("Unable to get the file size"));
+    return (uint)end;
 }
 
 void cFile::flush()
