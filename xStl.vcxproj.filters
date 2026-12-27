@@ -764,4 +764,9 @@
       <Filter>Header Files\stream.h</Filter>
     </ClInclude>
   </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\certStore.cpp" />
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\certStore.h" />
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\winCertStore.cpp" />
+  </ItemGroup>
 </Project>

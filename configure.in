@@ -41,6 +41,15 @@ AC_ARG_ENABLE(unicode,
 esac],[unicode=false])
 AM_CONDITIONAL(UNICODE, test x$unicode = xtrue)
 
+AC_ARG_ENABLE(tls,
+[  --enable-tls        Build TLS and HTTP with OpenSSL 3],
+[], [enable_tls=no])
+AM_CONDITIONAL(TLS, test x$enable_tls = xyes)
+AM_CONDITIONAL(TLS_MAC, test x`uname -s` = xDarwin)
+if test x$enable_tls = xyes; then
+    AC_CHECK_HEADERS([openssl/ssl.h], [], [AC_MSG_ERROR([TLS requires OpenSSL])])
+fi
+
 AC_ARG_ENABLE(tests,
 [  --enable-tests      Compile xStl tests],
 [case "${enableval}" in
@@ -65,6 +74,9 @@ AC_LANG_POP([C++])
 CXXFLAGS="$CXXFLAGS $CXX11_FLAG"
 
 CFLAGS_XSTL_COMMON="-Wall -fPIC -DLINUX -Wno-write-strings"
+if test x$enable_tls = xyes; then
+    CFLAGS_XSTL_COMMON="$CFLAGS_XSTL_COMMON -DXSTL_TLS=1"
+fi
 AC_SUBST(CFLAGS_XSTL_COMMON)
 
 AC_OUTPUT([Makefile

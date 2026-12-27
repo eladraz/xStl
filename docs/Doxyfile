@@ -35,7 +35,7 @@ SEARCH_INCLUDES        = YES
 #---------------------------------------------------------------------------
 ENABLE_PREPROCESSING   = YES
 MACRO_EXPANSION        = NO
-PREDEFINED             = WIN32 XSTL_UNICODE XSTL_64BIT DOXYGEN XSTL_ICU=1
+PREDEFINED             = WIN32 XSTL_UNICODE XSTL_64BIT DOXYGEN XSTL_TLS=1 XSTL_ICU=1
 
 #---------------------------------------------------------------------------
 # Extraction

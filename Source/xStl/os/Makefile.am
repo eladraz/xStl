@@ -19,3 +19,12 @@ libxstl_os_la_CFLAGS+= -DXSTL_UNICODE -D_UNICODE
 libxstl_os_la_CPPFLAGS+= -DXSTL_UNICODE -D_UNICODE
 endif
 
+
+if TLS
+libxstl_os_la_SOURCES += certStore.cpp
+libxstl_os_la_LIBADD = -lcrypto
+if TLS_MAC
+libxstl_os_la_SOURCES += UnixOS/macCertStore.cpp
+libxstl_os_la_LDFLAGS = -framework Security -framework CoreFoundation
+endif
+endif

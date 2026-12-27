@@ -614,6 +614,16 @@
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\parser\variable.h" />
     <ClInclude Include="Include\xStl\stream\endianFilterStream.h" />
   </ItemGroup>
+  <ItemDefinitionGroup Condition="'$(XSTL_TLS)'=='1'">
+    <ClCompile>
+      <PreprocessorDefinitions>XSTL_TLS=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup Condition="'$(XSTL_TLS)'=='1' and ('$(Configuration)'=='Release' or '$(Configuration)'=='Debug')">
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\certStore.cpp" />
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\certStore.h" />
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\winCertStore.cpp" />
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
     <Import Project="$(VCTargetsPath)\BuildCustomizations\masm.targets" />
