@@ -47,6 +47,8 @@
 
 cSHA1::cSHA1()
 {
+    // digest.h: construction starts hashing, so the IV and counters must be set.
+    reset();
 }
 
 void cSHA1::reset()
