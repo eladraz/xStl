@@ -237,6 +237,7 @@ if(XSTL_TLS)
     find_package(OpenSSL 3 REQUIRED)
     set(TLS_SOURCES Source/xStl/stream/networkOperation.cpp
                     Source/xStl/stream/tlsStream.cpp
+                    Source/xStl/stream/httpClient.cpp
                     Source/xStl/os/certStore.cpp)
     set(TLS_LIBS OpenSSL::SSL OpenSSL::Crypto)
     if(APPLE)
@@ -253,4 +254,14 @@ if(XSTL_TLS)
             target_compile_definitions(${lib} PUBLIC XSTL_TLS=1)
         endif()
     endforeach()
+endif()
+
+option(XSTL_TLS_TESTS "Build isolated HTTP and TLS integration tests" OFF)
+if(XSTL_TLS AND XSTL_TLS_TESTS)
+    enable_testing()
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_executable(xStlHttpTests tests/test_httpClient.cpp)
+    target_link_libraries(xStlHttpTests xStlcm_static)
+    add_test(NAME xStlHttpTests COMMAND ${Python3_EXECUTABLE}
+             ${CMAKE_CURRENT_SOURCE_DIR}/tests/httpFixture.py $<TARGET_FILE:xStlHttpTests>)
 endif()

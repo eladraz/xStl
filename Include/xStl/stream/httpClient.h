@@ -1,0 +1,157 @@
+/*
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ *
+ * Redistributions of source code must retain the above copyright notice,
+ * this list of conditions and the following disclaimer.
+ *
+ * Redistributions in binary form must reproduce the above copyright notice,
+ * this list of conditions and the following disclaimer in the documentation
+ * and/or other materials provided with the distribution.
+ *
+ * Neither the name of the Integrity Project nor the names of its contributors
+ * may be used to endorse or promote products derived from this software
+ * without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE
+ */
+
+#ifndef __TBA_STL_STREAM_HTTPCLIENT_H
+#define __TBA_STL_STREAM_HTTPCLIENT_H
+
+/**
+ * @addtogroup xstl_stream
+ * @{
+ */
+
+/**
+ * @file httpClient.h
+ * @brief Single-hop HTTP and HTTPS requests.
+ *
+ * @details Build with XSTL_TLS for both plain HTTP and HTTPS. Each call
+ *    opens one connection. Redirect handling belongs to the caller.
+ *
+ * @author Elad Raz
+ */
+
+#if defined(XSTL_TLS) && XSTL_TLS
+
+#include "xStl/os/certStore.h"
+#include "xStl/stream/networkOperation.h"
+
+/**
+ * @brief Result of one cHttpClient::get() call.
+ *
+ * Check code before reading status. A complete HTTP error response such
+ * as 404 still has code equal to cNetworkOperation::SUCCESS. A transport
+ * error clears partial response data and retains any certificate verdict.
+ */
+struct cHttpResponse
+{
+    /**
+     * @brief Initialize an empty response with no status or certificate decision.
+     */
+    cHttpResponse() : status(0), code(cNetworkOperation::SUCCESS), certificateVerdict(cCertStore::NOT_CHECKED) {}
+    /// HTTP status code, or zero when no complete response is available.
+    uint32 status;
+    /// Transport and protocol result, independent of HTTP status.
+    cNetworkOperation::Error code;
+    /// HTTPS trust decision, or cCertStore::NOT_CHECKED for plain HTTP.
+    cCertStore::Verdict certificateVerdict;
+    cString error,       ///< Diagnostic text for a failed exchange.
+            location,    ///< Trimmed Location field, without redirect processing.
+            contentType, ///< Trimmed Content-Type field.
+            headers;     ///< Final response fields with CRLF line endings.
+    /// Response bytes with chunk framing removed, bounded by maxBytes.
+    cBuffer body;
+};
+
+/**
+ * @brief Issue HTTP/1.1 GET requests with a shared deadline per request.
+ *
+ * The client retains request preferences across calls. Before following
+ * a redirect, clear or replace headers that should stay with the previous
+ * origin. Use a separate client for concurrent requests.
+ */
+class cHttpClient
+{
+public:
+    /**
+     * @brief Create a client with no custom headers and the default text preference.
+     * @param store Trust policy copied for subsequent HTTPS connections.
+     */
+    explicit cHttpClient(const cCertStore& store = cCertStore()) : m_imageRequest(false), m_store(store) {}
+
+    /**
+     * @brief Cancel the active request and wake its socket wait.
+     * Cancellation persists. Create a new client for subsequent requests.
+     */
+    void cancel() { m_operation.cancel(); }
+
+    /**
+     * @brief Replace the Cookie request header.
+     * @param value Field value without its name, up to 8192 printable ASCII
+     *    characters. An empty value removes the header.
+     * @throws cException With INVALID_REQUEST for an invalid value. The
+     *    previous value is cleared even if validation fails.
+     */
+    void setCookieHeader(const cString& value);
+
+    /**
+     * @brief Replace the Accept-Language request header.
+     * @param value Field value without its name, up to 8192 printable ASCII
+     *    characters. An empty value removes the header.
+     * @throws cException With INVALID_REQUEST for an invalid value. The
+     *    previous value is cleared even if validation fails.
+     */
+    void setAcceptLanguage(const cString& value);
+
+    /**
+     * @brief Choose the Accept preference for subsequent requests.
+     * @param enabled True to prefer images, false to prefer HTML and text.
+     */
+    void setImageRequest(bool enabled) { m_imageRequest = enabled; }
+
+    /**
+     * @brief Fetch one resource without following redirects.
+     *
+     * @param secure True to negotiate TLS and verify the server.
+     * @param host ASCII host name or unbracketed IP address without a port.
+     * @param port Nonzero TCP port in host byte order.
+     * @param target ASCII path and optional query starting with a slash.
+     *    Encode spaces and non-ASCII bytes and omit the fragment.
+     * @param response Overwritten with the response or an error code and
+     *    diagnostic. Check response.code before using response.status.
+     * @param timeoutMs Total time in milliseconds for resolution, connection,
+     *    optional TLS and transfer. Zero expires immediately.
+     * @param maxBytes Maximum response body size after removing chunk framing.
+     *    The default is 4 MiB. Larger bodies yield TOO_LARGE.
+     */
+    void get(bool secure, const cString& host, uint16 port, const cString& target,
+             cHttpResponse& response, uint32 timeoutMs = 15000, uint32 maxBytes = 4194304);
+
+private:
+    cString m_cookieHeader, m_acceptLanguage;
+    bool m_imageRequest;
+    cCertStore m_store;
+    cNetworkOperation m_operation;
+};
+
+#endif // XSTL_TLS
+
+/** @} */
+
+#endif // __TBA_STL_STREAM_HTTPCLIENT_H

@@ -82,6 +82,43 @@ lines in the output are expected: some tests deliberately trigger assertions.
 
 To use Ninja instead of Make, add `-G Ninja` to the configure commands.
 
+### Optional TLS and HTTP client
+
+The default build excludes the certificate store, TLS streams and HTTP
+client. Enable `XSTL_TLS` to build them with OpenSSL 3 development files.
+CMake exports `XSTL_TLS=1` to consumers of the library target. When using
+the archive directly, define the same macro for the application.
+The loopback tests also require Python 3
+with SSL support and the OpenSSL 3 command-line tool on PATH.
+
+```sh
+cmake -S . -B build-tls -DCMAKE_BUILD_TYPE=Release -DXSTL_TLS=ON -DXSTL_TLS_TESTS=ON
+cmake --build build-tls --config Release -j
+ctest --test-dir build-tls -C Release --output-on-failure
+```
+
+The TLS tests belong to the library build. They use temporary certificates
+and loopback sockets, including repeated connections with RSA and EC keys.
+The regular and TLS builds share the same output directory. When linking the
+static archive manually, link OpenSSL SSL and Crypto as well.
+On macOS add Security and CoreFoundation. On Windows add crypt32 and ws2_32.
+
+Linux requires an installed CA bundle in the OpenSSL default trust paths.
+macOS uses SecTrust and Windows uses the SSL chain policy. Native trust
+evaluation disables online certificate fetching. There is no additional
+online revocation check. Supplying a PEM file to `cCertStore` replaces
+system roots for that store only. A certificate failure aborts the handshake.
+
+Read `cTlsStream::certificateVerdict()` or `cHttpResponse::certificateVerdict`
+for the trust decision, including NOT_CHECKED before verification. Linux
+system roots and explicit PEM stores are cached for five minutes. Copies
+share invalidation through `refresh()`. Native trust is evaluated on every
+connection on macOS and Windows.
+
+Name resolution uses the system resolver. A timeout or cancellation releases
+the caller while an outstanding lookup may finish in the background. Up to
+16 lookups can be active at once.
+
 Windows
 -------
 In order to pass variables to [Visual Studio](http://www.visualstudio.com/en-us/products/visual-studio-express-vs.aspx), you need to declare the following environment variable:

@@ -89,3 +89,13 @@ xstl_tests_LDADD = -L$(top_srcdir)/Source/xStl -lxstl \
 # TODO! Need to add support for libxstl_parser
 
 
+
+EXTRA_DIST = httpFixture.py
+if TLS
+check_PROGRAMS = xstl_http_tests
+xstl_http_tests_SOURCES = test_httpClient.cpp
+xstl_http_tests_CPPFLAGS = $(xstl_tests_CPPFLAGS)
+xstl_http_tests_LDADD = $(xstl_tests_LDADD) -lssl -lcrypto
+check-local: xstl_http_tests
+	python3 $(srcdir)/httpFixture.py ./xstl_http_tests
+endif
