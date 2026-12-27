@@ -622,6 +622,8 @@
   <ItemGroup Condition="'$(XSTL_TLS)'=='1' and ('$(Configuration)'=='Release' or '$(Configuration)'=='Debug')">
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\stream\networkOperation.cpp" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\stream\networkOperation.h" />
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\stream\tlsStream.cpp" />
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\stream\tlsStream.h" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\certStore.cpp" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\certStore.h" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\winCertStore.cpp" />

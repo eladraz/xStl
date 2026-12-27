@@ -236,6 +236,7 @@ option(XSTL_TLS "Build the OpenSSL certificate store, TLS and HTTP/1.1 client" O
 if(XSTL_TLS)
     find_package(OpenSSL 3 REQUIRED)
     set(TLS_SOURCES Source/xStl/stream/networkOperation.cpp
+                    Source/xStl/stream/tlsStream.cpp
                     Source/xStl/os/certStore.cpp)
     set(TLS_LIBS OpenSSL::SSL OpenSSL::Crypto)
     if(APPLE)
