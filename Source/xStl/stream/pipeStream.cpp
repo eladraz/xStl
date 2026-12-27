@@ -66,6 +66,7 @@ cPipeStream::cPipeStream(const cOSDef::fileHandle& pipeServerHandle) :
     m_pipeHandle.openHandle(pipeServerHandle,
         cFile::READ | cFile::WRITE |
         cFile::SHARE_READ | cFile::SHARE_WRITE);
+    initSeek();
 }
 
 cPipeStream::~cPipeStream()
@@ -127,7 +128,14 @@ uint cPipeStream::length() const
 
 bool cPipeStream::isEOS()
 {
-    // TODO!
+    DWORD available = 0;
+    if (!PeekNamedPipe(m_pipeHandle.getHandle()->getHandle(),
+                       NULL, 0, NULL, &available, NULL))
+    {
+        DWORD error = GetLastError();
+        return (error == ERROR_BROKEN_PIPE) ||
+               (error == ERROR_PIPE_NOT_CONNECTED);
+    }
     return false;
 }
 
