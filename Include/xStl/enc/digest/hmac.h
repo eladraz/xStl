@@ -74,11 +74,19 @@ public:
      */
     cHMAC(cSmartPtr<cDigest> hashObj, const cBuffer& key);
 
-    /*
-     * Copy constructor and operator = will be automatically generated and
-     * copy all data members.
-     * This is normal behavior.
+    /**
+     * @brief Copy constructor. Clone the hash object so the copy is independent.
+     *
+     * @param other The object to copy.
      */
+    cHMAC(const cHMAC& other);
+    /**
+     * @brief Assignment operator. Clone the hash object so the copy is independent.
+     *
+     * @param other The object to copy from.
+     * @return A reference to this object.
+     */
+    cHMAC& operator = (const cHMAC& other);
 
     /**
      * @brief Reset the hash setting as this class just constructed.

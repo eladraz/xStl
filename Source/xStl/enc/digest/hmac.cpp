@@ -85,6 +85,26 @@ cHMAC::cHMAC(cSmartPtr<cDigest> hashObj, const cBuffer& key) :
     }
 }
 
+cHMAC::cHMAC(const cHMAC& other) :
+    m_hashObj(const_cast<cDigest*>(other.m_hashObj.getPointer())->clone()),
+    m_text(other.m_text)
+{
+    cOS::memcpy(m_innerKey, other.m_innerKey, KEY_B_LENGTH);
+    cOS::memcpy(m_outerKey, other.m_outerKey, KEY_B_LENGTH);
+}
+
+cHMAC& cHMAC::operator = (const cHMAC& other)
+{
+    if (this != &other)
+    {
+        m_hashObj = const_cast<cDigest*>(other.m_hashObj.getPointer())->clone();
+        m_text = other.m_text;
+        cOS::memcpy(m_innerKey, other.m_innerKey, KEY_B_LENGTH);
+        cOS::memcpy(m_outerKey, other.m_outerKey, KEY_B_LENGTH);
+    }
+    return *this;
+}
+
 void cHMAC::reset()
 {
     m_hashObj->reset();
