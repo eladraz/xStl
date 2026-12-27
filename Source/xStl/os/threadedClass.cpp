@@ -45,7 +45,8 @@
 
 cThreadedClass::cThreadedClass() :
     m_isStarted(false),
-    m_isDone(false)
+    m_isDone(false),
+    m_isStarted1(false)
 {
 }
 
