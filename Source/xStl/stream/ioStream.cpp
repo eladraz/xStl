@@ -49,6 +49,7 @@
 #if !(defined (XSTL_NTDDK) || defined(XSTL_16BIT))
     // Windows and Linux use files.
     #include "xStl/stream/fileStream.h"
+    #include "xStl/data/utf16.h"
 #endif
 
 
@@ -134,13 +135,12 @@ void conOutStream::outputString(const cString& string)
             printf("%s", string.getBuffer());
         #else
             // Windows and linux implementations
-            uint len = string.length();
             #ifndef XSTL_UNICODE
                 // The normal copy template
-                m_outputFile.write(string.getBuffer(), len);
+                m_outputFile.write(string.getBuffer(), string.length());
             #else
-                // Convert to ascii
-                m_outputFile.write(string.getASCIIstring().getBuffer(), len);
+                const cNString bytes = cUtf16::toUtf8(string);
+                m_outputFile.write(bytes.getBuffer(), bytes.length());
             #endif // XSTL_UNICODE
         #endif // XSTL_16BIT
     #endif // XSTL_NTDDK
