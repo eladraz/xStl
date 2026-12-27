@@ -325,16 +325,13 @@ uint Parser::readCUnsignedInteger()
 bool Parser::isCUnsignedInteger(uint* retNumber,
                                 bool shouldAdvancePosition)
 {
-    // Duplicate this parser
-    Parser dup(*this);
-    Parser* object = &dup;
-    if (shouldAdvancePosition)
-        object = this;
+    if (!shouldAdvancePosition)
+        return Parser(*this).isCUnsignedInteger(retNumber, true);
 
     // Flag which marks whether the base of the number is 16.
     bool isHex = false;
     // Test the first character special marks
-    cString number = object->readCString(false);
+    cString number = readCString(false);
     uint i = 0;
     if (number[0] == '0')
     {
@@ -373,16 +370,18 @@ bool Parser::isCUnsignedInteger(uint* retNumber,
             // Hex number
             if (!(isHex && (nextDigit >= 'A') && (nextDigit <= 'F')))
                 return false; // PARSER_INTERNAL_CHECK("Digit out of range");
-            // TODO! Check for overflow
-            ret*= base;
-            ret+= nextDigit - 'A' + 10;
+            uint value = nextDigit - 'A' + 10;
+            if (ret > ((MAX_UINT - value) / base))
+                return false;
+            ret = ret * base + value;
         } else
         {
             if (!cChar::isDigit(nextDigit))
                 return false;
-            // TODO! Check for overflow
-            ret*= base;
-            ret+= cChar::getDigit(nextDigit);
+            uint value = cChar::getDigit(nextDigit);
+            if (ret > ((MAX_UINT - value) / base))
+                return false;
+            ret = ret * base + value;
         }
     }
 
@@ -395,16 +394,13 @@ bool Parser::isCUnsignedInteger(uint* retNumber,
 bool Parser::isUnsignedInteger64(uint64* retNumber,
                                  bool shouldAdvancePosition)
 {
-    // Duplicate this parser
-    Parser dup(*this);
-    Parser* object = &dup;
-    if (shouldAdvancePosition)
-        object = this;
+    if (!shouldAdvancePosition)
+        return Parser(*this).isUnsignedInteger64(retNumber, true);
 
     // The number must start with a digit
-    if (object->isEOS() || !cChar::isDigit(object->peekChar()))
+    if (isEOS() || !cChar::isDigit(peekChar()))
         return false;
-    cString number = object->readCString(false);
+    cString number = readCString(false);
 
     // Hexadecimal number with a 0x prefix or a h suffix, decimal otherwise
     uint base = 10;
@@ -469,12 +465,14 @@ uint Parser::readHexString()
 
             // Hex number
             PARSER_INTERNAL_CHECK((nextDigit >= 'A') && (nextDigit <= 'F'), "Digit out of range");
-            ret*= 16;
-            ret+= nextDigit - 'A' + 10;
+            uint value = nextDigit - 'A' + 10;
+            PARSER_INTERNAL_CHECK(ret <= ((MAX_UINT - value) / 16), "Hexadecimal number overflow");
+            ret = ret * 16 + value;
         } else
         {
-            ret*= 16;
-            ret+= cChar::getDigit(nextDigit);
+            uint value = cChar::getDigit(nextDigit);
+            PARSER_INTERNAL_CHECK(ret <= ((MAX_UINT - value) / 16), "Hexadecimal number overflow");
+            ret = ret * 16 + value;
         }
     }
 

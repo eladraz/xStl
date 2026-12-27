@@ -423,7 +423,7 @@ private:
     /**
      * @brief The filename which is parsed.
      */
-    const cString& m_filename;
+    cString m_filename;
 };
 
 /**
