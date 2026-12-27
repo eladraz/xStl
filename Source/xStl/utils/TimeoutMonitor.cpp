@@ -33,7 +33,7 @@
 
 #include "xStl/utils/TimeoutMonitor.h"
 
-const uint TimeoutMonitor::INFINITE_TIMEOUT = 1;
+const uint TimeoutMonitor::INFINITE_TIMEOUT = MAX_UINT;
 
 TimeoutMonitor::TimeoutMonitor(uint timeoutMilliseconds) :
     m_timeoutMilliseconds(timeoutMilliseconds)
