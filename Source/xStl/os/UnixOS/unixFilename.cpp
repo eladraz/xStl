@@ -65,6 +65,83 @@
 #define PATH_MAX 4096
 #endif
 
+// POSIX paths are UTF-8. cString(const char*) widens each byte, which is wrong
+// for a multibyte path.
+static cString unixPathString(const char* path)
+{
+#ifndef XSTL_UNICODE
+    return cString(path);
+#else
+    if (path == NULL)
+        return cString();
+    uint bytes = 0;
+    while (path[bytes] != 0)
+        bytes++;
+    cString result;
+    character* out = result.getBuffer(bytes + 1);
+    uint i = 0;
+    uint o = 0;
+    while (i < bytes)
+    {
+        unsigned char c = (unsigned char)path[i];
+        uint32 cp = c;
+        uint need = 0;
+        if (c < 0x80)
+        {
+            need = 0;
+        } else if ((c & 0xE0) == 0xC0)
+        {
+            cp = c & 0x1F;
+            need = 1;
+        } else if ((c & 0xF0) == 0xE0)
+        {
+            cp = c & 0x0F;
+            need = 2;
+        } else if ((c & 0xF8) == 0xF0)
+        {
+            cp = c & 0x07;
+            need = 3;
+        } else
+        {
+            out[o++] = (character)c;
+            i++;
+            continue;
+        }
+        if (i + need >= bytes)
+        {
+            out[o++] = (character)c;
+            i++;
+            continue;
+        }
+        bool ok = true;
+        for (uint k = 1; k <= need; k++)
+        {
+            unsigned char cc = (unsigned char)path[i + k];
+            if ((cc & 0xC0) != 0x80)
+            {
+                ok = false;
+                break;
+            }
+            cp = (cp << 6) | (cc & 0x3F);
+        }
+        // Invalid sequences must never decode to a path separator or NUL.
+        if (!ok || (need == 1 && cp < 0x80) || (need == 2 && cp < 0x800) ||
+            (need == 3 && cp < 0x10000) || (cp >= 0xD800 && cp <= 0xDFFF) ||
+            cp > 0x10FFFF)
+        {
+            out[o++] = (character)c;
+            i++;
+            continue;
+        }
+        out[o++] = (character)cp;
+        i += need + 1;
+    }
+    out[o] = 0;
+    result.rearrangeStringVector();
+    return result;
+#endif
+}
+
 cDirectoryFormatParserPtr cFilename::m_directoryParserHandlers
                         [cFilename::OS_DIRECTORY_FORMAT_PARSER_COUNT] = {
     cDirectoryFormatParserPtr(new cUnixDirectoryParser())
@@ -84,7 +161,7 @@ cFilename cFilename::getCurrentDirectory()
     }
     cFilename root(gUnixRootDirectory,
         cUnixDirectoryParser::FilenameParserPtr(new cUnixDirectoryParser::cUnixFilenameParser()));
-    return cFilename(root, cString(cdir), true, true);
+    return cFilename(root, unixPathString(cdir), true, true);
 }
 
 cFilename cFilename::getApplicationDirectory()
@@ -113,7 +190,7 @@ cFilename cFilename::getApplicationDirectory()
 #endif
     cFilename root(gUnixRootDirectory,
         cUnixDirectoryParser::FilenameParserPtr(new cUnixDirectoryParser::cUnixFilenameParser()));
-    return cFilename(root, cString(path)).getDirectoryName();
+    return cFilename(root, unixPathString(path)).getDirectoryName();
 }
 
 const cFilename& cFilename::getTempDirectory()
@@ -124,7 +201,7 @@ const cFilename& cFilename::getTempDirectory()
     const char* tmpdir = getenv("TMPDIR");
     if ((tmpdir == NULL) || (tmpdir[0] != '/'))
         tmpdir = "/tmp/";
-    static cFilename gTempDir(gRoot, cString(tmpdir), true, true);
+    static cFilename gTempDir(gRoot, unixPathString(tmpdir), true, true);
     return gTempDir;
 }
 
