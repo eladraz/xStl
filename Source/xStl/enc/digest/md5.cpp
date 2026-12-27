@@ -46,6 +46,8 @@
 
 cMD5::cMD5()
 {
+    // digest.h: construction starts hashing, so the IV and counters must be set.
+    reset();
 }
 
 void cMD5::reset()
