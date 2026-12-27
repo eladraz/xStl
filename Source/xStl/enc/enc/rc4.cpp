@@ -39,6 +39,7 @@
  */
 
 #include "xStl/types.h"
+#include "xStl/except/trace.h"
 #include "xStl/data/array.h"
 #include "xStl/utils/algorithm.h"
 #include "xStl/enc/encryption.h"
@@ -55,6 +56,9 @@ void cRC4::loadKey(const cBuffer& key)
 
     m_i = 0;
     m_j = 0;
+
+    // An empty key makes i % key.getSize() a division by zero.
+    CHECK(key.getSize() > 0);
 
     index1 = index2 = 0;
     for (i = 0; i < RC4KEY_LEN; i++)
