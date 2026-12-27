@@ -96,7 +96,7 @@ namespace cOSDef {
     /**
      * @brief The systemTime.
      */
-    typedef uint32 systemTime;
+    typedef uint64 systemTime;
     /**
      * @brief The fileHandle
      */

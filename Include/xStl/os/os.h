@@ -303,7 +303,8 @@ public:
      *    epoch (1970-01-01 00:00:00 UTC).
      *
      * @details Unix: time(NULL). Windows: the system FILETIME converted to
-     *    the epoch. Both use the same clock as getSystemTime().
+     *    the epoch. getSystemTime() uses the same wall clock, in platform
+     *    ticks (milliseconds on Unix, 100 ns FILETIME units on Windows).
      *
      * @return Seconds since the epoch.
      * @throws cException if the operating system fails to report the time.

@@ -110,13 +110,20 @@ void cOS::sleepMicroseconds(uint micro)
 
 cOSDef::systemTime cOS::getSystemTime()
 {
-    return time(NULL);
+    // Milliseconds since the Unix epoch. time(NULL) only has second resolution,
+    // so calculateTimesDiffMilli() could not report a sub-second interval.
+    return (cOSDef::systemTime)(getRealtimeNanoseconds() / 1000000LL);
 }
 
 uint cOS::calculateTimesDiffMilli(cOSDef::systemTime currentTime,
                                   cOSDef::systemTime startTime)
 {
-    return (uint)((difftime(currentTime, startTime) * 1000));
+    if (currentTime < startTime)
+        return 0;
+    uint64 diff = currentTime - startTime;
+    if (diff > MAX_UINT)
+        return MAX_UINT;
+    return (uint)diff;
 }
 
 int64 cOS::getEpochSeconds()
