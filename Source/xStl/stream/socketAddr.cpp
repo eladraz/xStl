@@ -48,6 +48,8 @@
 #include "xStl/stream/socketStream.h"
 #include "xStl/os/mutex.h"
 #include "xStl/os/lock.h"
+#include "xStl/data/utf16.h"
+#include "xStl/data/nstring.h"
 
 cSockAddr::~cSockAddr()
 {
@@ -73,16 +75,9 @@ cSockAddrIn::cSockAddrIn(const cString& name, WORD port /* = 0 */)
     sin_family = AF_INET;
     sin_port   = htons(port);
 
-    // Convert to ASCII
-    cSArray<char> asciiName = name.getASCIIstring();
-
-    #ifndef XSTL_LINUX
-        sin_addr.S_un.S_addr = inet_addr(asciiName.getBuffer());
-        if (sin_addr.S_un.S_addr == INADDR_NONE)
-    #else
-        sin_addr.s_addr = inet_addr(asciiName.getBuffer());
-        if (sin_addr.s_addr == INADDR_NONE)
-    #endif
+    const cNString address = cUtf16::toUtf8(name);
+    // inet_addr cannot distinguish a parse failure from 255.255.255.255.
+    if (inet_pton(AF_INET, address.getBuffer(), &sin_addr) != 1)
     {
         XSTL_THROW(cSocketException, SOCKETEXCEPTION_ADDRESS_ERROR);
     }
@@ -199,8 +194,12 @@ cSockAddrIn cSockAddrIn::getHostByName(const cString& name, WORD port /* = 0 */)
     cLock lock(g_getHostByNameLock);
 
     // Query the address.
-    cSArray<char> asciiName = name.getASCIIstring();
+    cNString asciiName = cUtf16::toUtf8(name);
     hostent* addr = gethostbyname(asciiName.getBuffer());
+    if ((addr == NULL) || (addr->h_addr_list == NULL) || (addr->h_addr_list[0] == NULL))
+    {
+        XSTL_THROW(cSocketException, SOCKETEXCEPTION_ADDRESS_ERROR);
+    }
 
     // Return the first address of the hostent struct.
     #if defined(XSTL_WINDOWS) || defined (XSTL_CE)
@@ -234,8 +233,12 @@ void cSockAddrIn::getAllHostsName(const cString& name,
 
     /* Invoke the 'gethostname' function call */
     /* Receive a list of all addresses          */
-    cSArray<char> asciiName = name.getASCIIstring();
+    cNString asciiName = cUtf16::toUtf8(name);
     hostent * addr = gethostbyname(asciiName.getBuffer());
+    if ((addr == NULL) || (addr->h_addr_list == NULL))
+    {
+        XSTL_THROW(cSocketException, SOCKETEXCEPTION_ADDRESS_ERROR);
+    }
 
     for (unsigned int i = 0; ((DWORD *)addr->h_addr_list[i] != NULL) ; i++)
     {
@@ -278,8 +281,8 @@ cSockAddrUn::cSockAddrUn(const cString& path) : m_length(0)
 {
     memset(&m_addr, 0, sizeof(m_addr));
     m_addr.sun_family = AF_UNIX;
-    cSArray<char> ascii = path.getASCIIstring();
-    size_t length = strlen(ascii.getBuffer());
+    cNString ascii = cUtf16::toUtf8(path);
+    size_t length = ascii.length();
     if ((length == 0) || (length >= sizeof(m_addr.sun_path)))
     {
         XSTL_THROW(cSocketException, SOCKETEXCEPTION_ADDRESS_ERROR);
@@ -312,8 +315,8 @@ cSockAddrUn::~cSockAddrUn()
 cSockAddrUn cSockAddrUn::abstractName(const cString& name)
 {
     cSockAddrUn result;
-    cSArray<char> ascii = name.getASCIIstring();
-    size_t length = strlen(ascii.getBuffer());
+    cNString ascii = cUtf16::toUtf8(name);
+    size_t length = ascii.length();
     if ((length == 0) || (length + 1 >= sizeof(result.m_addr.sun_path)))
     {
         XSTL_THROW(cSocketException, SOCKETEXCEPTION_ADDRESS_ERROR);
