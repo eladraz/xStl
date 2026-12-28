@@ -159,6 +159,7 @@ if (UNIX)
 		Source/xStl/os/UnixOS/unixMutex.cpp
 		Source/xStl/os/UnixOS/unixEvent.cpp
 		Source/xStl/os/UnixOS/unixVirtualMemory.cpp
+		Source/xStl/os/UnixOS/unixProcessorFeatures.cpp
 		Source/xStl/os/UnixOS/unixPosixPath.cpp
 		Source/xStl/os/UnixOS/unixPosixProcess.cpp
 		Source/xStl/os/UnixOS/unixChildProcess.cpp
@@ -187,6 +188,7 @@ if (WIN32)
 		Source/xStl/os/WindowsOS/winRandom.cpp
 		Source/xStl/os/WindowsOS/winThread.cpp
 		Source/xStl/os/WindowsOS/winVirtualMemory.cpp
+		Source/xStl/os/WindowsOS/winProcessorFeatures.cpp
 		Source/xStl/os/WindowsOS/winPosixPath.cpp
 		Source/xStl/os/WindowsOS/winPosixProcess.cpp
 		Source/xStl/os/WindowsOS/winChildProcess.cpp
