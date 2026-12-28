@@ -211,6 +211,7 @@
     <ClCompile Include="$(XSTL_PATH)\tests\test_virtualMemory.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_processorFeatures.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_faultCatcher.cpp" />
+    <ClCompile Include="$(XSTL_PATH)\tests\test_codeRegion.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_fileExt.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_stream.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_nstring.cpp" />

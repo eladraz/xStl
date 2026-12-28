@@ -63,6 +63,7 @@ xstl_tests_SOURCES = test_compression.cpp \
                      test_virtualMemory.cpp \
                      test_processorFeatures.cpp \
                      test_faultCatcher.cpp \
+                     test_codeRegion.cpp \
                      test_fileExt.cpp
 
 

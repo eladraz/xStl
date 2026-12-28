@@ -71,7 +71,9 @@ static uint64 roundSize(uint64 size)
 
 cVirtualMemory::cVirtualMemory(uint64 size) :
     m_base(NULL),
-    m_size(0)
+    m_size(0),
+    m_code(false),
+    m_threadSwitched(false)
 {
     const uint64 rounded = roundSize(size);
 
@@ -93,7 +95,9 @@ cVirtualMemory::cVirtualMemory(uint64 size) :
 
 cVirtualMemory::cVirtualMemory(uint8* base, uint64 size) :
     m_base(base),
-    m_size(size)
+    m_size(size),
+    m_code(false),
+    m_threadSwitched(false)
 {
 }
 
@@ -103,6 +107,15 @@ cVirtualMemory::~cVirtualMemory()
     // size of zero.
     if (m_base != NULL)
         VirtualFree(m_base, 0, MEM_RELEASE);
+}
+
+cVirtualMemory* cVirtualMemory::reserveCode(uint64 size)
+{
+    // Windows has no per-thread write switch: a code region is a plain
+    // read-write region, sealed with protectExecute() by endCodeWrite()
+    cVirtualMemory* code = new cVirtualMemory(size);
+    code->m_code = true;
+    return code;
 }
 
 cVirtualMemory* cVirtualMemory::reserveAt(uint64 address, uint64 size)
@@ -208,7 +221,26 @@ void cVirtualMemory::protectExecute(uint64 offset, uint64 length)
     }
     // The code was written as data, so flush it from the instruction cache
     // before any thread runs it.
-    if (!FlushInstructionCache(GetCurrentProcess(), m_base + offset, (SIZE_T)length))
+    flushInstructionCache(m_base + offset, length);
+}
+
+void cVirtualMemory::beginCodeWrite(uint64 offset, uint64 length)
+{
+    // No per-thread switch on Windows: the range is writable for every thread
+    protect(offset, length, true, true);
+}
+
+void cVirtualMemory::endCodeWrite(uint64 offset, uint64 length)
+{
+    // protectExecute() also flushes the instruction cache of the range
+    protectExecute(offset, length);
+}
+
+void cVirtualMemory::flushInstructionCache(const void* start, uint64 length)
+{
+    // Also succeeds on x86, where the instruction cache is coherent and the
+    // flush does nothing
+    if (!FlushInstructionCache(GetCurrentProcess(), start, (SIZE_T)length))
     {
         cString msg = cOS::getLastErrorString();
         XSTL_THROW(cException, msg.getBuffer());

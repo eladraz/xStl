@@ -47,10 +47,11 @@
  *    inaccessible, for example to create guard areas that trap on access.
  *
  *    Execute permission is granted only per range, and only as read+execute
- *    (protectExecute()). A range is never both writable and executable: no
- *    call makes a page writable and executable at the same time, so there is
- *    no RWX path. Code is written while the range is read-write, then made
- *    executable and read-only.
+ *    (protectExecute()). Except for the code region of reserveCode() on Apple
+ *    arm64, a range is never both writable and executable: no call makes a
+ *    page writable and executable at the same time. Code is written while the
+ *    range is read-write, then made executable and read-only (protectExecute(),
+ *    or endCodeWrite() for a code region).
  *
  *    A region can also be reserved at a fixed address (reserveAt()), for
  *    images that must be loaded at their link address.
@@ -75,6 +76,111 @@ public:
      * @throws cException if @a size is zero or the reservation failed.
      */
     explicit cVirtualMemory(uint64 size);
+
+    /**
+     * @brief Reserve a region that can hold generated code.
+     *
+     * @details On Apple arm64 the region is mapped read-write-execute with
+     *    MAP_JIT, and its write access is a switch of the calling thread:
+     *    beginCodeWrite() enables writes for that thread and endCodeWrite()
+     *    disables them again. If the system refuses MAP_JIT (the hardened
+     *    runtime without the allow-jit entitlement), the call falls back to the
+     *    plain read-write region of the constructor, and the region is then
+     *    sealed with protectExecute() through endCodeWrite(), as on the other
+     *    hosts. That call throws when the system refuses the executable
+     *    protection too (the hardened runtime without an allowance for
+     *    executable memory). Elsewhere the call is the same as the
+     *    constructor. The region
+     *    is released by delete, like any other region.
+     *
+     *    Thread rule: the Apple switch is per thread. A thread that did not call
+     *    beginCodeWrite() cannot write the region, and a write from it faults.
+     *    The other threads keep their execute access while one thread rewrites
+     *    the range, so they must not run the part being rewritten. On Linux and
+     *    Windows the write protection of a range is process-wide: no thread may
+     *    run the range while it is writable.
+     *
+     * @param size The requested size in bytes. Rounded up to a page multiple.
+     * @return The new region, to be deleted by the caller.
+     * @throws cException if @a size is zero or the reservation failed.
+     */
+    static cVirtualMemory* reserveCode(uint64 size);
+
+    /**
+     * @brief Tell whether the region was made by reserveCode().
+     *
+     * @return true for a region from reserveCode(), including one that fell
+     *    back to plain read-write memory; false for other regions.
+     */
+    bool isCodeRegion() const
+    {
+        return m_code;
+    }
+
+    /**
+     * @brief Tell whether write access to the region is switched per thread.
+     *
+     * @details True only for a MAP_JIT region of reserveCode() on Apple arm64.
+     *    Then beginCodeWrite() and endCodeWrite() must be called on the same
+     *    thread, and a write needs beginCodeWrite() on that thread first.
+     *    A write of a thread that did not call beginCodeWrite() is not
+     *    guaranteed to trap: some virtualized hosts let it complete.
+     *
+     * @return true when writes are enabled per thread.
+     */
+    bool isThreadSwitched() const
+    {
+        return m_threadSwitched;
+    }
+
+    /**
+     * @brief Let the calling thread write a page-aligned range of a code region.
+     *
+     * @details With a per-thread switch (isThreadSwitched()) the calling thread
+     *    may write every MAP_JIT region of the process; other threads keep their
+     *    state, and the range is not made writable for them. Otherwise the range
+     *    becomes read-write for every thread, as protect(offset, length, true,
+     *    true) does, so no thread may run it until endCodeWrite(). Calls do not
+     *    nest: a second beginCodeWrite() before endCodeWrite() is not counted.
+     *
+     * @param offset The offset from getBase(). Must be a page multiple.
+     * @param length The length in bytes. Must be a page multiple and non-zero.
+     * @throws cException if the range is not page-aligned, is empty, or does
+     *    not lie inside the region, or if the protection change failed.
+     */
+    void beginCodeWrite(uint64 offset, uint64 length);
+
+    /**
+     * @brief End a write started by beginCodeWrite() and make the range runnable.
+     *
+     * @details With a per-thread switch the calling thread leaves write mode, so
+     *    it can no longer write the MAP_JIT region. Otherwise the range becomes
+     *    read+execute for every thread through protectExecute(), which also
+     *    flushes the instruction cache. The instruction cache of the range is
+     *    flushed on every host before the call returns. Call it on the thread
+     *    that called beginCodeWrite() when isThreadSwitched() is true.
+     *
+     * @param offset The offset from getBase(). Must be a page multiple.
+     * @param length The length in bytes. Must be a page multiple and non-zero.
+     * @throws cException if the range is not page-aligned, is empty, or does
+     *    not lie inside the region, or if the protection change failed.
+     */
+    void endCodeWrite(uint64 offset, uint64 length);
+
+    /**
+     * @brief Make code written to a byte range visible to instruction fetch.
+     *
+     * @details Data writes do not keep the instruction cache coherent on every
+     *    CPU, so the range must be flushed after it is written and before it
+     *    runs. Apple uses sys_icache_invalidate(); other GCC and clang builds
+     *    for arm and aarch64 use __builtin___clear_cache(); Windows calls
+     *    FlushInstructionCache(); x86 needs nothing and does nothing.
+     *
+     * @param start The first byte of the range.
+     * @param length The length of the range in bytes.
+     * @throws cException on Windows, if FlushInstructionCache() failed.
+     */
+    static void flushInstructionCache(const void* start, uint64 length);
 
     /**
      * @brief Release the whole region.
@@ -151,8 +257,10 @@ public:
      *
      * @details The range becomes read+execute and is never writable. Code is
      *    copied into the range while it is read-write, and this call then
-     *    seals it. Calling protect() on the range later restores write access
-     *    and removes execute permission again.
+     *    seals it. The instruction cache of the range is flushed
+     *    (flushInstructionCache()) before the call returns. Calling protect()
+     *    on the range later restores write access and removes execute
+     *    permission again.
      *
      * @param offset The offset from getBase(). Must be a page multiple.
      * @param length The length in bytes. Must be a page multiple and non-zero.
@@ -259,8 +367,10 @@ private:
         }
     }
 
-    uint8* m_base;  ///< First byte of the reserved region
-    uint64 m_size;  ///< Size of the region in bytes (page multiple)
+    uint8* m_base;          ///< First byte of the reserved region
+    uint64 m_size;          ///< Size of the region in bytes (page multiple)
+    bool m_code;            ///< Made by reserveCode()
+    bool m_threadSwitched;  ///< Write access is switched per thread (MAP_JIT)
 };
 
 /** @} */

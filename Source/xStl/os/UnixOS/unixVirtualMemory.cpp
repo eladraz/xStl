@@ -42,6 +42,10 @@
 #include <sys/types.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+    #include <pthread.h>
+    #include <libkern/OSCacheControl.h>
+#endif
 
 #include "xStl/types.h"
 #include "xStl/except/exception.h"
@@ -74,7 +78,9 @@ static uint64 roundSize(uint64 size)
 
 cVirtualMemory::cVirtualMemory(uint64 size) :
     m_base(NULL),
-    m_size(0)
+    m_size(0),
+    m_code(false),
+    m_threadSwitched(false)
 {
     const uint64 rounded = roundSize(size);
 
@@ -98,7 +104,9 @@ cVirtualMemory::cVirtualMemory(uint64 size) :
 
 cVirtualMemory::cVirtualMemory(uint8* base, uint64 size) :
     m_base(base),
-    m_size(size)
+    m_size(size),
+    m_code(false),
+    m_threadSwitched(false)
 {
 }
 
@@ -106,6 +114,33 @@ cVirtualMemory::~cVirtualMemory()
 {
     if (m_base != NULL)
         munmap(m_base, (size_t)m_size);
+}
+
+cVirtualMemory* cVirtualMemory::reserveCode(uint64 size)
+{
+#if defined(__APPLE__) && defined(__aarch64__)
+    // MAP_JIT allows a read-write-execute mapping whose write access is
+    // switched per thread by pthread_jit_write_protect_np()
+    const uint64 rounded = roundSize(size);
+    void* mem = mmap(NULL,
+                     (size_t)rounded,
+                     PROT_READ | PROT_WRITE | PROT_EXEC,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_JIT | MAP_NORESERVE,
+                     -1,
+                     0);
+    if (mem != MAP_FAILED)
+    {
+        cVirtualMemory* code = new cVirtualMemory((uint8*)mem, rounded);
+        code->m_code = true;
+        code->m_threadSwitched = true;
+        return code;
+    }
+    // MAP_JIT refused (hardened runtime without the allow-jit entitlement):
+    // the plain read-write region below is written and sealed with W^X
+#endif
+    cVirtualMemory* plain = new cVirtualMemory(size);
+    plain->m_code = true;
+    return plain;
 }
 
 cVirtualMemory* cVirtualMemory::reserveAt(uint64 address, uint64 size)
@@ -196,8 +231,7 @@ void cVirtualMemory::protect(uint64 offset, uint64 length, bool read, bool write
 // mapping from read-write to executable only when the mapping was created with
 // MAP_JIT (and the allow-jit entitlement is granted). reserve() and
 // reserveAt() do not pass MAP_JIT, so protectExecute() fails there and throws.
-// A process that needs executable pages under the hardened runtime must make
-// its region with MAP_JIT, which this class does not do.
+// Generated code on Apple arm64 is written in a reserveCode() region instead.
 void cVirtualMemory::protectExecute(uint64 offset, uint64 length)
 {
     checkRange(offset, length);
@@ -208,10 +242,49 @@ void cVirtualMemory::protectExecute(uint64 offset, uint64 length)
         cString msg = cOS::getLastErrorString();
         XSTL_THROW(cException, msg.getBuffer());
     }
-#if defined(__aarch64__)
-    // arm64 does not keep the instruction cache coherent with data writes, so
-    // code written before the seal must be flushed before it runs.
-    __builtin___clear_cache((char*)(m_base + offset), (char*)(m_base + offset + length));
+    // Code written as data must be flushed from the instruction cache before it runs
+    flushInstructionCache(m_base + offset, length);
+}
+
+void cVirtualMemory::beginCodeWrite(uint64 offset, uint64 length)
+{
+    checkRange(offset, length);
+#if defined(__APPLE__) && defined(__aarch64__)
+    if (m_threadSwitched)
+    {
+        // Per-thread switch: only this thread may write the MAP_JIT region now
+        pthread_jit_write_protect_np(0);
+        return;
+    }
+#endif
+    protect(offset, length, true, true);
+}
+
+void cVirtualMemory::endCodeWrite(uint64 offset, uint64 length)
+{
+    checkRange(offset, length);
+#if defined(__APPLE__) && defined(__aarch64__)
+    if (m_threadSwitched)
+    {
+        pthread_jit_write_protect_np(1);
+        flushInstructionCache(m_base + offset, length);
+        return;
+    }
+#endif
+    // protectExecute() also flushes the instruction cache of the range
+    protectExecute(offset, length);
+}
+
+void cVirtualMemory::flushInstructionCache(const void* start, uint64 length)
+{
+#if defined(__APPLE__)
+    sys_icache_invalidate((void*)start, (size_t)length);
+#elif defined(__GNUC__) && (defined(__aarch64__) || defined(__arm__))
+    __builtin___clear_cache((char*)start, (char*)start + length);
+#else
+    // x86 keeps the instruction cache coherent with data writes
+    (void)start;
+    (void)length;
 #endif
 }
 
