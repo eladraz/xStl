@@ -521,7 +521,7 @@ int64 cPosixFile::flock(int fd, int operation)
 
 int64 cPosixFile::fchmod(int fd, uint32 mode)
 {
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
     return posixResult(::fchmod(fd, (mode_t)mode));
 #else
     (void)fd; (void)mode;
@@ -531,7 +531,7 @@ int64 cPosixFile::fchmod(int fd, uint32 mode)
 
 int64 cPosixFile::fchown(int fd, int64 uid, int64 gid)
 {
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
     // -1 converts to (uid_t)-1 and (gid_t)-1, which chown() reads as "unchanged"
     return posixResult(::fchown(fd, (uid_t)uid, (gid_t)gid));
 #else

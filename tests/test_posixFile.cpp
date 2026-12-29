@@ -42,7 +42,7 @@
 #define POSIX_FILE_TEST_UNIX (0)
 #else
 #define POSIX_FILE_TEST_UNIX (1)
-// eventfd, fchmod and fchown exist on Linux only; elsewhere they -ENOSYS
+// eventfd exists on Linux only; elsewhere it -ENOSYS
 #if defined(__linux__)
 #define POSIX_FILE_TEST_LINUX (1)
 #else
@@ -493,7 +493,7 @@ public:
 #endif
     }
 
-#if POSIX_FILE_TEST_LINUX
+#if POSIX_FILE_TEST_UNIX
     // fchmod sets the permission bits of the open file; fchown to the
     // process's own ids and the -1 "unchanged" form succeed; bad fd is EBADF
     void test_fchmodAndFchown()
@@ -523,12 +523,10 @@ public:
     }
 #endif
 #if !POSIX_FILE_TEST_LINUX
-    // eventfd and fchmod/fchown report ENOSYS on other UNIX systems
+    // eventfd reports ENOSYS on other UNIX systems
     void test_enosysOnOtherUnix()
     {
         TESTS_ASSERT(cPosixFile::eventfd(0, 0) == -ENOSYS);
-        TESTS_ASSERT(cPosixFile::fchmod(0, 0600) == -ENOSYS);
-        TESTS_ASSERT(cPosixFile::fchown(0, -1, -1) == -ENOSYS);
     }
 #endif
 #else
@@ -571,9 +569,9 @@ public:
         test_flock();
         test_fallocate();
         test_fadvise();
+        test_fchmodAndFchown();
 #if POSIX_FILE_TEST_LINUX
         test_eventfd();
-        test_fchmodAndFchown();
 #else
         test_enosysOnOtherUnix();
 #endif
