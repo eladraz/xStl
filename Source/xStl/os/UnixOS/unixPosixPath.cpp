@@ -93,10 +93,31 @@ static int64 posixResult(long ret)
     return (int64)ret;
 }
 
+// The Linux value of AT_EMPTY_PATH. Darwin has no such flag: with it and an empty
+// path, the *at() calls name the object that dirfd is (fstat, fchmod, fchown or
+// futimens). AT_FDCWD names the working directory, which those calls reach through '.'.
+#define XSTL_AT_EMPTY_PATH (0x1000)
+
+static int emptyPathNamesDirFd(const char* path, int flags)
+{
+    return (flags & XSTL_AT_EMPTY_PATH) != 0 && path != NULL && path[0] == '\0';
+}
+
+// The Linux UTIME_NOW and UTIME_OMIT nanosecond values, and the Darwin values
+// (UTIME_NOW -1 and UTIME_OMIT -2, from sys/stat.h). Linux hosts take them unchanged.
+#define XSTL_UTIME_NOW ((1L << 30) - 1L)
+#define XSTL_UTIME_OMIT ((1L << 30) - 2L)
+
+static long hostUtimeNsec(int64 nsec)
+{
 #ifdef __APPLE__
-// Darwin has no AT_EMPTY_PATH: with that flag and an empty path, fchownAt
-// changes the object that dirfd names (the Linux value of the interface)
-#define DARWIN_AT_EMPTY_PATH (0x1000)
+    if (nsec == XSTL_UTIME_NOW) return -1;
+    if (nsec == XSTL_UTIME_OMIT) return -2;
+#endif
+    return (long)nsec;
+}
+
+#ifdef __APPLE__
 
 // The Linux struct statfs (64-bit layout, 120 bytes), the record statfs fills
 struct cDarwinLinuxStatfs
@@ -144,16 +165,9 @@ static void darwinToLinuxStatfs(const struct statfs& host, void* buf)
     memcpy(buf, &out, sizeof(out));
 }
 
-// Darwin: an empty path with AT_EMPTY_PATH names the object that dirfd is. AT_FDCWD
-// names the working directory, which the *at() calls reach through '.'.
-static int darwinEmptyPath(const char* path, int flags)
-{
-    return (flags & DARWIN_AT_EMPTY_PATH) != 0 && path != NULL && path[0] == '\0';
-}
-
 static int darwinFstatAt(int64 dirfd, const char* path, int flags, struct stat* st)
 {
-    if (!darwinEmptyPath(path, flags))
+    if (!emptyPathNamesDirFd(path, flags))
     {
         return fstatat(hostDirFd(dirfd), path, st, hostAtFlags(flags, 0));
     }
@@ -519,24 +533,29 @@ int64 cPosixPath::utimensAt(int64 dirfd, const char* path, const int64* times,
     if (times != NULL)
     {
         ts[0].tv_sec = (time_t)times[0];
-        ts[0].tv_nsec = (long)times[1];
+        ts[0].tv_nsec = hostUtimeNsec(times[1]);
         ts[1].tv_sec = (time_t)times[2];
-        ts[1].tv_nsec = (long)times[3];
+        ts[1].tv_nsec = hostUtimeNsec(times[3]);
         request = ts;
+    }
+    if (emptyPathNamesDirFd(path, flags))
+    {
+        int ret = (hostDirFd(dirfd) == AT_FDCWD) ? utimensat(AT_FDCWD, ".", request, 0)
+                                                 : futimens((int)dirfd, request);
+        return posixResult(ret);
     }
     return posixResult(utimensat(hostDirFd(dirfd), path, request, hostAtFlags(flags, 0)));
 }
 
 int64 cPosixPath::fchmodAt(int64 dirfd, const char* path, uint32 mode, int flags)
 {
-#ifdef __APPLE__
-    if (darwinEmptyPath(path, flags))
+    // Every host takes the empty-path form here: glibc's fchmodat refuses AT_EMPTY_PATH
+    if (emptyPathNamesDirFd(path, flags))
     {
         int ret = (hostDirFd(dirfd) == AT_FDCWD) ? fchmodat(AT_FDCWD, ".", (mode_t)mode, 0)
                                                  : fchmod((int)dirfd, (mode_t)mode);
         return posixResult(ret);
     }
-#endif
     return posixResult(fchmodat(hostDirFd(dirfd), path, (mode_t)mode, hostAtFlags(flags, 0)));
 }
 
@@ -548,7 +567,7 @@ int64 cPosixPath::fchownAt(int64 dirfd, const char* path, int64 uid, int64 gid,
     return posixResult(fchownat(hostDirFd(dirfd), path, (uid_t)uid, (gid_t)gid, flags));
 #elif defined(__APPLE__)
     // -1 converts to (uid_t)-1 and (gid_t)-1, as on Linux
-    if (darwinEmptyPath(path, flags))
+    if (emptyPathNamesDirFd(path, flags))
     {
         int ret = (hostDirFd(dirfd) == AT_FDCWD)
                       ? fchownat(AT_FDCWD, ".", (uid_t)uid, (gid_t)gid, 0)

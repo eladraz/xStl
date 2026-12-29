@@ -77,6 +77,9 @@
 #define POSIX_PATH_TEST_STATFS_BYTES (120)
 #define POSIX_PATH_TEST_SYMLINK_NOFOLLOW (0x100)
 #define POSIX_PATH_TEST_EMPTY_PATH (0x1000)
+// The Linux UTIME_NOW and UTIME_OMIT nanosecond values
+#define POSIX_PATH_TEST_UTIME_NOW ((1LL << 30) - 1)
+#define POSIX_PATH_TEST_UTIME_OMIT ((1LL << 30) - 2)
 
 #if POSIX_PATH_TEST_UNIX
 
@@ -260,17 +263,10 @@ public:
         TESTS_ASSERT(readField(sx, 40, 8) == POSIX_PATH_TEST_FILE_SIZE);
         TESTS_ASSERT(readField(sx, 32, 8) == st.ino);
 
-        // fchmodAt with AT_EMPTY_PATH changes the descriptor's file; the name sees it.
-        // Darwin does fchmod(2) on the descriptor. On Linux the glibc fchmodat(2)
-        // may refuse AT_EMPTY_PATH (-EINVAL, as this host does), and that stays as is.
-#if defined(__APPLE__)
+        // fchmodAt with AT_EMPTY_PATH changes the descriptor's file; the name sees it
         TESTS_ASSERT(cPosixPath::fchmodAt(fileFd, "", 0600, POSIX_PATH_TEST_EMPTY_PATH) == 0);
         TESTS_ASSERT(cPosixPath::fstatAt(fileFd, "", POSIX_PATH_TEST_EMPTY_PATH, st) == 0);
         TESTS_ASSERT((st.mode & 07777) == 0600);
-#else
-        int64 emptyChmod = cPosixPath::fchmodAt(fileFd, "", 0600, POSIX_PATH_TEST_EMPTY_PATH);
-        TESTS_ASSERT(emptyChmod == 0 || emptyChmod == -EINVAL);
-#endif
         TESTS_ASSERT(cPosixPath::fchmodAt(POSIX_PATH_TEST_CWD, "pp_file", 0640, 0) == 0);
         TESTS_ASSERT(cPosixPath::fstatAt(POSIX_PATH_TEST_CWD, "pp_file", 0, st) == 0);
         TESTS_ASSERT((st.mode & 07777) == 0640);
@@ -498,6 +494,66 @@ public:
 #endif
     }
 
+    // AT_EMPTY_PATH on a descriptor for fstat, fchmod and utimensAt (futimens
+    // on Darwin), and the UTIME_NOW and UTIME_OMIT times, which are the Linux values
+    void test_emptyPathOnDescriptor()
+    {
+#if POSIX_PATH_TEST_UNIX
+        createFile("pp_fd", 3);
+        int fd = open("pp_fd", O_RDONLY);
+        TESTS_ASSERT(fd >= 0);
+        cPosixStat st;
+
+        // The times are set on the descriptor, and fstat with the flag reads them back
+        int64 times[4] = { 1000000000LL, 11, 1100000000LL, 7 };
+        TESTS_ASSERT(cPosixPath::utimensAt(fd, "", times, POSIX_PATH_TEST_EMPTY_PATH) == 0);
+        memset(&st, 0, sizeof(st));
+        TESTS_ASSERT(cPosixPath::fstatAt(fd, "", POSIX_PATH_TEST_EMPTY_PATH, st) == 0);
+        TESTS_ASSERT(st.atimeSec == 1000000000LL && st.atimeNsec == 11);
+        TESTS_ASSERT(st.mtimeSec == 1100000000LL && st.mtimeNsec == 7);
+        TESTS_ASSERT(st.size == 3);
+
+        // UTIME_OMIT leaves the access time as it was
+        int64 omit[4] = { 0, POSIX_PATH_TEST_UTIME_OMIT, 1200000000LL, 9 };
+        TESTS_ASSERT(cPosixPath::utimensAt(fd, "", omit, POSIX_PATH_TEST_EMPTY_PATH) == 0);
+        TESTS_ASSERT(cPosixPath::fstatAt(fd, "", POSIX_PATH_TEST_EMPTY_PATH, st) == 0);
+        TESTS_ASSERT(st.atimeSec == 1000000000LL && st.atimeNsec == 11);
+        TESTS_ASSERT(st.mtimeSec == 1200000000LL && st.mtimeNsec == 9);
+
+        // UTIME_NOW sets both times to the current time
+        int64 now[4] = { 0, POSIX_PATH_TEST_UTIME_NOW, 0, POSIX_PATH_TEST_UTIME_NOW };
+        int64 before = (int64)time(NULL);
+        TESTS_ASSERT(cPosixPath::utimensAt(fd, "", now, POSIX_PATH_TEST_EMPTY_PATH) == 0);
+        TESTS_ASSERT(cPosixPath::fstatAt(fd, "", POSIX_PATH_TEST_EMPTY_PATH, st) == 0);
+        TESTS_ASSERT(st.atimeSec >= before - 5 && st.atimeSec <= before + 5);
+        TESTS_ASSERT(st.mtimeSec >= before - 5 && st.mtimeSec <= before + 5);
+
+        // A NULL time list sets both to now; fchmod on the descriptor
+        TESTS_ASSERT(cPosixPath::utimensAt(fd, "", NULL, POSIX_PATH_TEST_EMPTY_PATH) == 0);
+        TESTS_ASSERT(cPosixPath::fchmodAt(fd, "", 0640, POSIX_PATH_TEST_EMPTY_PATH) == 0);
+        TESTS_ASSERT(cPosixPath::fstatAt(fd, "", POSIX_PATH_TEST_EMPTY_PATH, st) == 0);
+        TESTS_ASSERT((st.mode & 07777) == 0640);
+
+        // Without the flag an empty name is not a file: ENOENT on Linux, and Darwin
+        // reports ENOTDIR for a relative name under a descriptor that is not a directory
+        int64 noFlagTimes = cPosixPath::utimensAt(fd, "", times, 0);
+        TESTS_ASSERT(noFlagTimes == -ENOENT || noFlagTimes == -ENOTDIR);
+        int64 noFlagChmod = cPosixPath::fchmodAt(fd, "", 0600, 0);
+        TESTS_ASSERT(noFlagChmod == -ENOENT || noFlagChmod == -ENOTDIR);
+        // A bad descriptor is EBADF
+        TESTS_ASSERT(cPosixPath::utimensAt(-1, "", times, POSIX_PATH_TEST_EMPTY_PATH) == -EBADF);
+        TESTS_ASSERT(cPosixPath::fchmodAt(-1, "", 0600, POSIX_PATH_TEST_EMPTY_PATH) == -EBADF);
+        TESTS_ASSERT(close(fd) == 0);
+
+        // AT_FDCWD with an empty path is the working directory
+        TESTS_ASSERT(cPosixPath::utimensAt(POSIX_PATH_TEST_CWD, "", times,
+                                           POSIX_PATH_TEST_EMPTY_PATH) == 0);
+        TESTS_ASSERT(cPosixPath::fstatAt(POSIX_PATH_TEST_CWD, ".", 0, st) == 0);
+        TESTS_ASSERT(st.mtimeSec == 1100000000LL && st.mtimeNsec == 7);
+        TESTS_ASSERT(cPosixPath::unlinkAt(POSIX_PATH_TEST_CWD, "pp_fd", 0) == 0);
+#endif
+    }
+
     // Return the name of the module
     virtual void test()
     {
@@ -508,6 +564,7 @@ public:
         test_cwdAndUmask();
         test_statfs();
         test_fchownAt();
+        test_emptyPathOnDescriptor();
     }
 
     virtual cString getName() { return __FILE__; }

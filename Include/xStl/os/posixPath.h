@@ -172,14 +172,17 @@ public:
 
     /**
      * utimensat(2). times is either NULL (set both to now) or four values:
-     * atimeSec, atimeNsec, mtimeSec, mtimeNsec. @return 0 or -errno.
+     * atimeSec, atimeNsec, mtimeSec, mtimeNsec. The nanosecond values use the
+     * Linux UTIME_NOW ((1 << 30) - 1) and UTIME_OMIT ((1 << 30) - 2); Darwin
+     * gets its own values. With AT_EMPTY_PATH (0x1000) and an empty path this
+     * is futimens(2) on dirfd. @return 0 or -errno.
      */
     static int64 utimensAt(int64 dirfd, const char* path, const int64* times,
                            int flags);
 
     /**
-     * fchmodat(2). With AT_EMPTY_PATH (0x1000) and an empty path on Darwin this
-     * is fchmod(2) on dirfd (AT_FDCWD gives the working directory).
+     * fchmodat(2). With AT_EMPTY_PATH (0x1000) and an empty path this is
+     * fchmod(2) on dirfd on every host (AT_FDCWD gives the working directory).
      * @return 0 or -errno.
      */
     static int64 fchmodAt(int64 dirfd, const char* path, uint32 mode,
