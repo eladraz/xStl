@@ -161,6 +161,12 @@ void detectX86ProcessorFeatures(cProcessorDetection& detection)
     const bool avx512Os = (xcr0 & XCR0_AVX512_STATE) == XCR0_AVX512_STATE;
 
     // CPUID.1
+    detection.setIf(F::X86_FPU, bit(edx1, 0));
+    detection.setIf(F::X86_CX8, bit(edx1, 8));
+    detection.setIf(F::X86_CMOV, bit(edx1, 15));
+    detection.setIf(F::X86_MMX, bit(edx1, 23));
+    detection.setIf(F::X86_FXSR, bit(edx1, 24));
+    detection.setIf(F::X86_SSE, bit(edx1, 25));
     detection.setIf(F::X86_SSE2, bit(edx1, 26));
     detection.setIf(F::X86_SSE3, bit(ecx1, 0));
     detection.setIf(F::X86_SSSE3, bit(ecx1, 9));
@@ -175,6 +181,11 @@ void detectX86ProcessorFeatures(cProcessorDetection& detection)
     detection.setIf(F::X86_AES, bit(ecx1, 25));
     detection.setIf(F::X86_CMPXCHG16B, bit(ecx1, 13));
     detection.setIf(F::X86_RDRAND, bit(ecx1, 30));
+
+    // The OS state of XSAVE: OSXSAVE is CPUID.1:ECX bit 27, and XCR0 bits 1
+    // and 2 (SSE and AVX state) are the AVX state, bits 5 to 7 the AVX-512 state
+    detection.setIf(F::X86_XSAVE_AVX, avxOs);
+    detection.setIf(F::X86_XSAVE_AVX512, avx512Os);
 
     // CPUID.7.0 EBX, ECX and EDX
     detection.setIf(F::X86_BMI1, bit(ebx7, 3));
@@ -203,8 +214,11 @@ void detectX86ProcessorFeatures(cProcessorDetection& detection)
     detection.setIf(F::X86_AVX512BF16, avx512Os && bit(eax71, 5));
     detection.setIf(F::X86_AVX10, avxOs && bit(edx71, 19));
 
-    // CPUID.80000001h: ECX bit 5 is LZCNT, EDX bit 27 is RDTSCP
+    // CPUID.80000001h: ECX bit 0 is LAHF-SAHF, ECX bit 5 is LZCNT, EDX bit 11
+    // is SYSCALL and SYSRET, and EDX bit 27 is RDTSCP
+    detection.setIf(F::X86_LAHF_SAHF, bit(ext1[2], 0));
     detection.setIf(F::X86_LZCNT, bit(ext1[2], 5));
+    detection.setIf(F::X86_SCE, bit(ext1[3], 11));
     detection.setIf(F::X86_RDTSCP, bit(ext1[3], 27));
 
     // CPUID.80000007h: EDX bit 8 is the invariant TSC

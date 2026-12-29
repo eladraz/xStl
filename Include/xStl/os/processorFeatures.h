@@ -89,8 +89,8 @@ public:
 
     /**
      * The features that can be queried. The first six values keep their
-     * numbers from earlier releases; the others follow them. The last value
-     * is X86_CLWB.
+     * numbers from earlier releases. New features are added at the end, after
+     * X86_CLWB, so the existing values keep their numbers.
      */
     enum Feature {
         /** The ARMv8.1 atomic instructions (FEAT_LSE: CAS, LDADD, SWP, ...). */
@@ -224,19 +224,19 @@ public:
         RISCV_ZFHMIN,
         /** The additional floating-point instructions (Zfa). */
         RISCV_ZFA,
-        /** The cache block management instructions (Zicbom). Always false: no bit is read for it. */
+        /** The cache block management instructions (Zicbom). No user-space source: never detectable. */
         RISCV_ZICBOM,
         /** The cache block zero instruction (Zicboz). */
         RISCV_ZICBOZ,
-        /** The base counters and timers (Zicntr). Always false: no bit is read for it. */
+        /** The base counters and timers (Zicntr). No user-space source: never detectable. */
         RISCV_ZICNTR,
-        /** The hardware performance counters (Zihpm). Always false: no bit is read for it. */
+        /** The hardware performance counters (Zihpm). No user-space source: never detectable. */
         RISCV_ZIHPM,
         /** The pause hint (Zihintpause). */
         RISCV_ZIHINTPAUSE,
         /** The atomic compare-and-swap instructions (Zacas). */
         RISCV_ZACAS,
-        /** The wait-on-reservation-set instructions (Zawrs). Always false: no bit is read for it. */
+        /** The wait-on-reservation-set instructions (Zawrs). No user-space source: never detectable. */
         RISCV_ZAWRS,
         /** The vector basic bit manipulation instructions (Zvbb). */
         RISCV_ZVBB,
@@ -324,7 +324,73 @@ public:
         /** The CLFLUSHOPT instruction (CPUID.7.0:EBX bit 23). */
         X86_CLFLUSHOPT,
         /** The CLWB instruction (CPUID.7.0:EBX bit 24). */
-        X86_CLWB
+        X86_CLWB,
+
+        /** The ARMv8.1 Advanced SIMD rounding doubling multiply accumulate (FEAT_RDM). */
+        ARM64_RDM,
+        /** The data independent timing of instructions, PSTATE.DIT (FEAT_DIT). */
+        ARM64_DIT,
+
+        /** The control and status register instructions (Zicsr). Detected from riscv_hwprobe base behaviour IMA. */
+        RISCV_ZICSR,
+        /** The instruction-fetch fence (Zifencei). Detected from riscv_hwprobe base behaviour IMA. */
+        RISCV_ZIFENCEI,
+        /** The cache block prefetch instructions (Zicbop). No user-space source: never detectable. */
+        RISCV_ZICBOP,
+        /** Main memory supports instruction fetch atomicity (Ziccif). No user-space source. */
+        RISCV_ZICCIF,
+        /** Main memory supports LR/SC reservation set sizes (Ziccrse). No user-space source. */
+        RISCV_ZICCRSE,
+        /** Main memory supports all AMOs (Ziccamoa). No user-space source. */
+        RISCV_ZICCAMOA,
+        /** Main memory supports a 128-bit reservation set (Za128rs). No user-space source. */
+        RISCV_ZA128RS,
+        /** Main memory supports misaligned loads and stores (Zicclsm). No user-space source. */
+        RISCV_ZICCLSM,
+        /** The data independent execution latency (Zkt). Detected with riscv_hwprobe. */
+        RISCV_ZKT,
+        /** Main memory supports a 64-byte reservation set (Za64rs). No user-space source. */
+        RISCV_ZA64RS,
+        /** Main memory supports 64-byte naturally aligned cache blocks (Zic64b). No user-space source. */
+        RISCV_ZIC64B,
+        /** The minimal vector half-precision floating-point (Zvfhmin). Detected with riscv_hwprobe. */
+        RISCV_ZVFHMIN,
+        /** The vector data independent execution latency (Zvkt). Detected with riscv_hwprobe. */
+        RISCV_ZVKT,
+        /** The non-temporal locality hints (Zihintntl). Detected with riscv_hwprobe. */
+        RISCV_ZIHINTNTL,
+        /** The may-be-operations (Zimop). No user-space source: never detectable. */
+        RISCV_ZIMOP,
+        /** The compressed may-be-operations (Zcmop). No user-space source: never detectable. */
+        RISCV_ZCMOP,
+        /** The basic compressed instructions (Zcb). No user-space source: never detectable. */
+        RISCV_ZCB,
+        /** The supervisor-mode pointer masking (Supm). No user-space source: never detectable. */
+        RISCV_SUPM,
+
+        /** The CMOV conditional move instructions (CPUID.1:EDX bit 15). */
+        X86_CMOV,
+        /** The CMPXCHG8B instruction (CPUID.1:EDX bit 8). */
+        X86_CX8,
+        /** The x87 floating-point unit (CPUID.1:EDX bit 0). */
+        X86_FPU,
+        /** The FXSAVE and FXRSTOR instructions (CPUID.1:EDX bit 24). */
+        X86_FXSR,
+        /** The MMX instructions (CPUID.1:EDX bit 23). */
+        X86_MMX,
+        /** The SYSCALL and SYSRET instructions (CPUID.80000001h:EDX bit 11). */
+        X86_SCE,
+        /** The SSE instructions (CPUID.1:EDX bit 25). */
+        X86_SSE,
+        /** The LAHF and SAHF instructions in 64 bit mode (CPUID.80000001h:ECX bit 0). */
+        X86_LAHF_SAHF,
+        /** The OS saves the AVX state: OSXSAVE is set and XCR0 enables the SSE and AVX state. */
+        X86_XSAVE_AVX,
+        /** The OS saves the AVX-512 state: XCR0 enables the AVX state and the opmask and ZMM state. */
+        X86_XSAVE_AVX512,
+
+        /** The FP16 multiply with FMLAL and FMLSL instructions (FEAT_FHM). */
+        ARM64_FHM
     };
 
     /**
@@ -334,13 +400,30 @@ public:
      *    not supported.
      * @return true if the feature is implemented by the processor this process
      *    runs on, false otherwise (including an unknown value, or a feature of
-     *    another architecture). Where a platform offers no source for a
-     *    feature, the feature reports false; the comment of the feature in the
-     *    source says which ones. On x86, the AVX, AVX2, FMA3, F16C, AVX-VNNI,
+     *    another architecture). A feature that isDetectable() reports as
+     *    false also reports false. On x86, the AVX, AVX2, FMA3, F16C, AVX-VNNI,
      *    AVX10 and AVX-512 features also require that the operating system
      *    saves the state they use.
      */
     static bool isSupported(Feature feature);
+
+    /**
+     * @brief Report whether the host has a source for a feature.
+     *
+     * @details A feature with no source on any platform (for example
+     *    RISCV_ZICNTR, which no user-space interface reports) is never
+     *    detectable. A feature can also lack a source on one host: a RISC-V
+     *    kernel without riscv_hwprobe leaves the hwprobe features undetectable,
+     *    and a Linux kernel older than the one that defines a HWCAP bit leaves
+     *    that bit undetectable.
+     *    A feature that is not detectable reports false from isSupported(), but
+     *    the answer false does not mean the feature is missing.
+     *
+     * @param feature The feature to query.
+     * @return true if the host has a source for the feature, false otherwise
+     *    (including an unknown value).
+     */
+    static bool isDetectable(Feature feature);
 
     /**
      * @brief The instruction set architecture this build runs on.
@@ -390,6 +473,164 @@ public:
      *    not written).
      */
     static bool getFeature(uint index, Feature& feature);
+
+    /** The architecture profiles and levels that can be queried. */
+    enum Profile {
+        /** RISC-V RVA20U64, the 64 bit user mode profile of RISC-V Profiles 1.0. */
+        RVA20U64,
+        /** RISC-V RVA22U64, the 64 bit user mode profile of RISC-V Profiles 1.0. */
+        RVA22U64,
+        /** RISC-V RVA23U64, the 64 bit user mode profile of RISC-V Profiles 1.0. */
+        RVA23U64,
+        /** x86-64 microarchitecture level 1, the baseline of the x86-64 psABI. */
+        X86_64_V1,
+        /** x86-64 microarchitecture level 2 of the x86-64 psABI. */
+        X86_64_V2,
+        /** x86-64 microarchitecture level 3 of the x86-64 psABI. */
+        X86_64_V3,
+        /** x86-64 microarchitecture level 4 of the x86-64 psABI. */
+        X86_64_V4,
+        /** AArch64 ARMv8.0 (FP and Advanced SIMD). */
+        ARMV8_0,
+        /** AArch64 ARMv8.1, ARMv8.0 and LSE and RDM. */
+        ARMV8_1,
+        /** AArch64 ARMv8.2, ARMv8.1 and DCPoP. */
+        ARMV8_2,
+        /** AArch64 ARMv8.3, ARMv8.2 and JSCVT, FCMA and LRCPC. */
+        ARMV8_3,
+        /** AArch64 ARMv8.4, ARMv8.3 and DIT, FlagM, LRCPC2 and LSE2. */
+        ARMV8_4,
+        /** AArch64 ARMv8.5, ARMv8.4 and FRINTTS, FlagM2 and SB. */
+        ARMV8_5,
+        /** AArch64 ARMv9.0, ARMv8.5 and SVE2. */
+        ARMV9_0
+    };
+
+    /** The answer of supports() for a profile. */
+    enum ProfileSupport {
+        /** The profile is of another architecture, or a requirement is known to be missing. */
+        PROFILE_NO,
+        /** Every detectable requirement is present, but a requirement cannot be detected on this host. */
+        PROFILE_UNKNOWN,
+        /** Every requirement is positively detected. */
+        PROFILE_YES
+    };
+
+    /**
+     * @brief The number of profiles, for enumerating them.
+     *
+     * @return The profiles are the values from 0 to getProfileCount() - 1, in
+     *    the order of the enumeration: each level follows the level it includes.
+     */
+    static uint getProfileCount();
+
+    /**
+     * @brief Get the profile of an index, for enumerating all the profiles.
+     *
+     * @param index The index, from 0 to getProfileCount() - 1.
+     * @param profile Receives the profile of the index.
+     * @return true if @a index is valid, false otherwise (and @a profile is
+     *    not written).
+     */
+    static bool getProfile(uint index, Profile& profile);
+
+    /**
+     * @brief The stable ASCII name of a profile, for diagnostics.
+     *
+     * @param profile The profile to name.
+     * @return A name such as "RVA22U64" or "x86-64-v3", or NULL for an unknown
+     *    value. The names are unique.
+     */
+    static const char* profileName(Profile profile);
+
+    /**
+     * @brief The architecture a profile belongs to.
+     *
+     * @param profile The profile to query.
+     * @return The architecture of the profile, or ARCH_UNKNOWN for an unknown
+     *    value.
+     */
+    static Architecture getProfileArchitecture(Profile profile);
+
+    /**
+     * @brief The number of requirements of a profile.
+     *
+     * @param profile The profile to query.
+     * @return The number of features in the requirement table of the profile,
+     *    or 0 for an unknown value.
+     */
+    static uint getProfileRequirementCount(Profile profile);
+
+    /**
+     * @brief Get one requirement of a profile.
+     *
+     * @param profile The profile to query.
+     * @param index The index of the requirement, from 0 to
+     *    getProfileRequirementCount(profile) - 1.
+     * @param feature Receives the feature of the requirement.
+     * @param detectable Receives false when the requirement has no user-space
+     *    source on any platform. Such a requirement always makes the profile
+     *    UNKNOWN (or NO, when another requirement is missing).
+     * @return true if @a index is valid, false otherwise.
+     */
+    static bool getProfileRequirement(Profile profile, uint index, Feature& feature, bool& detectable);
+
+    /**
+     * @brief The condition of a profile requirement, if it has one.
+     *
+     * @details A conditional requirement applies only when its condition feature
+     *    is supported. For example the FHM requirement of ARMv8.4 applies only
+     *    to hosts that support FP16. If the condition is not detectable, the
+     *    requirement is UNKNOWN.
+     *
+     * @param profile The profile to query.
+     * @param index The index of the requirement.
+     * @param condition Receives the condition feature, when the requirement has one.
+     * @return true if the requirement is conditional, false otherwise (also for
+     *    an invalid index).
+     */
+    static bool getProfileCondition(Profile profile, uint index, Feature& condition);
+
+    /**
+     * @brief Report whether the host implements a profile.
+     *
+     * @details The profile is NO if its architecture is not the host
+     *    architecture, or if a requirement that isDetectable() reports is not
+     *    supported. The profile is UNKNOWN if no requirement is missing but some
+     *    requirement cannot be detected. Otherwise it is YES. The answer is
+     *    never a guess.
+     *
+     * @param profile The profile to query.
+     * @return The answer for the profile. An unknown value is NO.
+     */
+    static ProfileSupport supports(Profile profile);
+
+    /**
+     * @brief The highest RISC-V profile that the host supports.
+     *
+     * @param profile Receives the profile, when there is one.
+     * @return true if a RISC-V profile is PROFILE_YES on this host, false
+     *    otherwise.
+     */
+    static bool getBestRiscvProfile(Profile& profile);
+
+    /**
+     * @brief The highest x86-64 microarchitecture level that the host supports.
+     *
+     * @param profile Receives the level, when there is one.
+     * @return true if an x86-64 level is PROFILE_YES on this host, false
+     *    otherwise.
+     */
+    static bool getBestX86_64Profile(Profile& profile);
+
+    /**
+     * @brief The highest AArch64 architecture level that the host supports.
+     *
+     * @param profile Receives the level, when there is one.
+     * @return true if an AArch64 level is PROFILE_YES on this host, false
+     *    otherwise.
+     */
+    static bool getBestArm64Profile(Profile& profile);
 
     /**
      * @brief The vector length of the Scalable Vector Extension, in bytes.

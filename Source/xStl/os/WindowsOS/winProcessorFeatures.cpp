@@ -98,7 +98,7 @@ bool isFeaturePresent(DWORD feature)
 // which the AArch64 profile of ARMv8 makes mandatory. The other features
 // (FP16, SHA3, SHA512, SM3, SM4, BF16, I8MM, BTI, MTE, PAuth, DPB, RNG,
 // SB, SSBS, SME, and the SVE ones except SVE and SVE2) have no flag in this
-// API, so they stay false.
+// API, so they have no source here and are not detectable.
 void detectArm64Windows(cProcessorDetection& d)
 {
     d.setIf(cProcessorFeatures::ARM64_FP, isFeaturePresent(PF_ARM_V8_INSTRUCTIONS_AVAILABLE));

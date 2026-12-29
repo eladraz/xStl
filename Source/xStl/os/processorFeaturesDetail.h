@@ -51,14 +51,17 @@
 /**
  * @brief The detected features of the host, as a bitset of the feature enum.
  *
- * @details The bits are stored in plain 64 bit words. The size values are
- *    the SVE vector length of ARM64 and the RISC-V vector length in bytes.
+ * @details The bits are stored in plain 64 bit words. A second bitset marks
+ *    the features that the platform had a source for, so that a feature
+ *    without a source can be told apart from a feature the host lacks. The
+ *    size values are the SVE vector length of ARM64 and the RISC-V vector
+ *    length in bytes.
  */
 class cProcessorDetection {
 public:
     /** Number of 64 bit words that hold one bit for each feature. */
     enum {
-        FEATURE_WORDS = ((cProcessorFeatures::X86_CLWB + 1) + 63) / 64
+        FEATURE_WORDS = ((cProcessorFeatures::ARM64_FHM + 1) + 63) / 64
     };
 
     /** Creates an empty detection: no feature and no vector length. */
@@ -66,30 +69,43 @@ public:
         : m_sveBytes(0), m_riscvVectorBytes(0)
     {
         for (int i = 0; i < FEATURE_WORDS; i++)
+        {
             m_bits[i] = 0;
+            m_known[i] = 0;
+        }
     }
 
-    /** Marks a feature as implemented by the host. */
-    void set(cProcessorFeatures::Feature feature)
-    {
-        m_bits[(uint)feature / 64] |= (uint64)1 << ((uint)feature % 64);
-    }
-
-    /** Marks a feature as implemented when @a value is true. */
+    /**
+     * Records the result of one feature, and marks it known. Call it only when
+     * the platform has a source for the feature on this host: a feature that
+     * is never recorded stays unknown, which the profiles report as UNKNOWN.
+     * @a value is true when the host implements the feature.
+     */
     void setIf(cProcessorFeatures::Feature feature, bool value)
     {
+        const uint word = (uint)feature / 64;
+        const uint64 mask = (uint64)1 << ((uint)feature % 64);
+        m_known[word] |= mask;
         if (value)
-            set(feature);
+            m_bits[word] |= mask;
     }
 
-    /** True if the feature is marked. */
+    /** True if the feature is marked as implemented by the host. */
     bool test(cProcessorFeatures::Feature feature) const
     {
         return ((m_bits[(uint)feature / 64] >> ((uint)feature % 64)) & 1) != 0;
     }
 
+    /** True if the platform had a source for the feature. */
+    bool isKnown(cProcessorFeatures::Feature feature) const
+    {
+        return ((m_known[(uint)feature / 64] >> ((uint)feature % 64)) & 1) != 0;
+    }
+
     /** The bitset, one bit per feature. */
     uint64 m_bits[FEATURE_WORDS];
+    /** The bitset of the features that had a source, one bit per feature. */
+    uint64 m_known[FEATURE_WORDS];
     /** The SVE vector length in bytes, 0 if there is no SVE. */
     uint m_sveBytes;
     /** The RISC-V vector register length in bytes, 0 if there is no V extension. */

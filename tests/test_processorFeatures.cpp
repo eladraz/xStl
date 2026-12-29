@@ -43,7 +43,13 @@
  *  - the vector lengths agree with the SVE and RISC-V V features;
  *  - values outside the enumeration report false;
  *  - the x86 features agree with the flags of /proc/cpuinfo (Linux only, and
- *    skipped if the file is not readable).
+ *    skipped if the file is not readable);
+ *  - the profile tables are consistent: names unique, each level includes the
+ *    level before it, and an undetectable requirement is never detectable;
+ *  - the profile results follow the rules of supports(): NO for another
+ *    architecture or a missing requirement, UNKNOWN for an undetectable one,
+ *    YES otherwise, and the levels of one architecture are monotone;
+ *  - the best profile of each architecture is the highest level that is YES.
  * The host architecture and the detected feature names are printed, so every
  * run records what was detected.
  */
@@ -78,6 +84,17 @@ typedef cProcessorFeatures PF;
 #else
     #define PF_TEST_EXPECTED_ARCH PF::ARCH_UNKNOWN
 #endif
+
+// The name of a profile result, for the printed output
+static const char* supportName(PF::ProfileSupport support)
+{
+    switch (support)
+    {
+    case PF::PROFILE_YES: return "yes";
+    case PF::PROFILE_UNKNOWN: return "unknown";
+    default: return "no";
+    }
+}
 
 // Architecture families: x86 covers the 32 and 64 bit forms, RISC-V likewise
 static PF::Architecture familyOf(PF::Architecture architecture)
@@ -368,9 +385,266 @@ public:
         checkCpuinfoFlag(line, "fsrm", PF::X86_FSRM);
         checkCpuinfoFlag(line, "clflushopt", PF::X86_CLFLUSHOPT);
         checkCpuinfoFlag(line, "clwb", PF::X86_CLWB);
+        checkCpuinfoFlag(line, "fpu", PF::X86_FPU);
+        checkCpuinfoFlag(line, "cx8", PF::X86_CX8);
+        checkCpuinfoFlag(line, "cmov", PF::X86_CMOV);
+        checkCpuinfoFlag(line, "mmx", PF::X86_MMX);
+        checkCpuinfoFlag(line, "fxsr", PF::X86_FXSR);
+        checkCpuinfoFlag(line, "sse", PF::X86_SSE);
+        checkCpuinfoFlag(line, "syscall", PF::X86_SCE);
+        checkCpuinfoFlag(line, "lahf_lm", PF::X86_LAHF_SAHF);
 #else
         cout << "SKIP: /proc/cpuinfo cross-check needs Linux on x86" << endl;
 #endif
+    }
+
+    // The profile tables: names unique, each requirement a feature of the
+    // architecture of its profile, no feature twice, an undetectable requirement
+    // never detectable, and each level includes the level before it
+    void test_profileTables()
+    {
+        uint count = PF::getProfileCount();
+        TESTS_ASSERT(count > 0);
+        for (uint i = 0; i < count; i++)
+        {
+            PF::Profile profile;
+            TESTS_ASSERT(PF::getProfile(i, profile));
+            const char* name = PF::profileName(profile);
+            TESTS_ASSERT(name != NULL);
+            TESTS_ASSERT(strlen(name) > 0);
+            for (uint j = 0; j < i; j++)
+            {
+                PF::Profile other;
+                TESTS_ASSERT(PF::getProfile(j, other));
+                TESTS_ASSERT(strcmp(name, PF::profileName(other)) != 0);
+            }
+
+            PF::Architecture architecture = PF::getProfileArchitecture(profile);
+            TESTS_ASSERT(architecture != PF::ARCH_UNKNOWN);
+            uint requirements = PF::getProfileRequirementCount(profile);
+            TESTS_ASSERT(requirements > 0);
+            for (uint k = 0; k < requirements; k++)
+            {
+                PF::Feature feature;
+                bool detectable = false;
+                TESTS_ASSERT(PF::getProfileRequirement(profile, k, feature, detectable));
+                TESTS_ASSERT(PF::getName(feature) != NULL);
+                TESTS_ASSERT(sameFamily(PF::getFeatureArchitecture(feature), architecture));
+                if (!detectable)
+                    TESTS_ASSERT(!PF::isDetectable(feature));
+                for (uint m = 0; m < k; m++)
+                {
+                    PF::Feature other;
+                    bool otherDetectable = false;
+                    TESTS_ASSERT(PF::getProfileRequirement(profile, m, other, otherDetectable));
+                    TESTS_ASSERT(other != feature);
+                }
+            }
+
+            // The level before this one, of the same architecture, is included
+            if (i > 0)
+            {
+                PF::Profile previous;
+                TESTS_ASSERT(PF::getProfile(i - 1, previous));
+                if (PF::getProfileArchitecture(previous) == architecture)
+                {
+                    uint previousCount = PF::getProfileRequirementCount(previous);
+                    for (uint k = 0; k < previousCount; k++)
+                    {
+                        PF::Feature feature;
+                        bool detectable = false;
+                        TESTS_ASSERT(PF::getProfileRequirement(previous, k, feature, detectable));
+                        // Za64rs replaces Za128rs from RVA22U64, so that one may be dropped
+                        if (feature == PF::RISCV_ZA128RS)
+                            continue;
+                        TESTS_ASSERT(profileIncludes(profile, feature));
+                    }
+                }
+            }
+        }
+
+        // The index past the enumeration is not a profile
+        PF::Profile profile;
+        TESTS_ASSERT(!PF::getProfile(count, profile));
+        TESTS_ASSERT(PF::profileName((PF::Profile)count) == NULL);
+        TESTS_ASSERT(PF::getProfileRequirementCount((PF::Profile)count) == 0);
+        TESTS_ASSERT(PF::getProfileArchitecture((PF::Profile)count) == PF::ARCH_UNKNOWN);
+        TESTS_ASSERT(PF::supports((PF::Profile)count) == PF::PROFILE_NO);
+    }
+
+    // True if the requirement table of @a profile has @a feature
+    static bool profileIncludes(PF::Profile profile, PF::Feature feature)
+    {
+        uint requirements = PF::getProfileRequirementCount(profile);
+        for (uint k = 0; k < requirements; k++)
+        {
+            PF::Feature other;
+            bool detectable = false;
+            TESTS_ASSERT(PF::getProfileRequirement(profile, k, other, detectable));
+            if (other == feature)
+                return true;
+        }
+        return false;
+    }
+
+    // The results follow the rules of supports(), and the levels of one
+    // architecture are monotone: a YES level has YES below it, a NO level has NO above it
+    void test_profileResults()
+    {
+        PF::Architecture host = PF::getArchitecture();
+        uint count = PF::getProfileCount();
+        for (uint i = 0; i < count; i++)
+        {
+            PF::Profile profile;
+            TESTS_ASSERT(PF::getProfile(i, profile));
+            PF::ProfileSupport support = PF::supports(profile);
+            PF::Architecture architecture = PF::getProfileArchitecture(profile);
+            if (architecture != host)
+            {
+                TESTS_ASSERT_EQUAL(support, PF::PROFILE_NO);
+                continue;
+            }
+
+            bool missing = false;
+            bool unknown = false;
+            uint requirements = PF::getProfileRequirementCount(profile);
+            for (uint k = 0; k < requirements; k++)
+            {
+                PF::Feature feature;
+                bool detectable = false;
+                TESTS_ASSERT(PF::getProfileRequirement(profile, k, feature, detectable));
+                PF::Feature condition;
+                if (PF::getProfileCondition(profile, k, condition))
+                {
+                    // A conditional requirement that does not apply is skipped
+                    if (!PF::isDetectable(condition))
+                    {
+                        unknown = true;
+                        continue;
+                    }
+                    if (!PF::isSupported(condition))
+                        continue;
+                }
+                if (!detectable || !PF::isDetectable(feature))
+                    unknown = true;
+                else if (!PF::isSupported(feature))
+                    missing = true;
+            }
+            PF::ProfileSupport expected = missing ? PF::PROFILE_NO :
+                (unknown ? PF::PROFILE_UNKNOWN : PF::PROFILE_YES);
+            TESTS_ASSERT_EQUAL(support, expected);
+
+            for (uint j = 0; j < i; j++)
+            {
+                PF::Profile lower;
+                TESTS_ASSERT(PF::getProfile(j, lower));
+                if (PF::getProfileArchitecture(lower) != architecture)
+                    continue;
+                PF::ProfileSupport below = PF::supports(lower);
+                if (support == PF::PROFILE_YES)
+                    TESTS_ASSERT_EQUAL(below, PF::PROFILE_YES);
+                if (below == PF::PROFILE_NO)
+                    TESTS_ASSERT_EQUAL(support, PF::PROFILE_NO);
+            }
+        }
+    }
+
+    // A requirement with no source makes a profile UNKNOWN, never NO: when no
+    // detectable requirement is missing, the answer is UNKNOWN or YES
+    void test_unknownIsNotNo()
+    {
+        PF::Architecture host = PF::getArchitecture();
+        uint count = PF::getProfileCount();
+        for (uint i = 0; i < count; i++)
+        {
+            PF::Profile profile;
+            TESTS_ASSERT(PF::getProfile(i, profile));
+            if (PF::getProfileArchitecture(profile) != host)
+                continue;
+            bool missing = false;
+            bool unknown = false;
+            uint requirements = PF::getProfileRequirementCount(profile);
+            for (uint k = 0; k < requirements; k++)
+            {
+                PF::Feature feature;
+                bool detectable = false;
+                TESTS_ASSERT(PF::getProfileRequirement(profile, k, feature, detectable));
+                PF::Feature condition;
+                if (PF::getProfileCondition(profile, k, condition))
+                {
+                    if (!PF::isDetectable(condition))
+                    {
+                        unknown = true;
+                        continue;
+                    }
+                    if (!PF::isSupported(condition))
+                        continue;
+                }
+                if (!detectable || !PF::isDetectable(feature))
+                    unknown = true;
+                else if (!PF::isSupported(feature))
+                    missing = true;
+            }
+            if (!missing && unknown)
+                TESTS_ASSERT_EQUAL(PF::supports(profile), PF::PROFILE_UNKNOWN);
+            if (!missing && !unknown)
+                TESTS_ASSERT_EQUAL(PF::supports(profile), PF::PROFILE_YES);
+        }
+    }
+
+    // The best profile of an architecture is the highest level that is YES
+    static void checkBestProfile(PF::Architecture architecture, bool (*getBest)(PF::Profile&))
+    {
+        bool found = false;
+        PF::Profile expected = PF::RVA20U64;
+        uint count = PF::getProfileCount();
+        for (uint i = 0; i < count; i++)
+        {
+            PF::Profile profile;
+            TESTS_ASSERT(PF::getProfile(i, profile));
+            if (PF::getProfileArchitecture(profile) == architecture &&
+                PF::supports(profile) == PF::PROFILE_YES)
+            {
+                expected = profile;
+                found = true;
+            }
+        }
+
+        PF::Profile actual = PF::RVA20U64;
+        bool got = getBest(actual);
+        TESTS_ASSERT_EQUAL(got, found);
+        if (found)
+        {
+            TESTS_ASSERT_EQUAL(actual, expected);
+            TESTS_ASSERT_EQUAL(PF::supports(actual), PF::PROFILE_YES);
+        }
+    }
+
+    // The best helpers agree with the results of supports()
+    void test_bestProfile()
+    {
+        checkBestProfile(PF::ARCH_RISCV64, &PF::getBestRiscvProfile);
+        checkBestProfile(PF::ARCH_X86_64, &PF::getBestX86_64Profile);
+        checkBestProfile(PF::ARCH_ARM64, &PF::getBestArm64Profile);
+    }
+
+    // Print the profile results and the best levels, so a run records them
+    void test_printProfiles()
+    {
+        uint count = PF::getProfileCount();
+        for (uint i = 0; i < count; i++)
+        {
+            PF::Profile profile;
+            TESTS_ASSERT(PF::getProfile(i, profile));
+            cout << "profile " << PF::profileName(profile) << ": " << supportName(PF::supports(profile)) << endl;
+        }
+        PF::Profile best;
+        if (PF::getBestRiscvProfile(best))
+            cout << "best riscv profile: " << PF::profileName(best) << endl;
+        if (PF::getBestX86_64Profile(best))
+            cout << "best x86-64 level: " << PF::profileName(best) << endl;
+        if (PF::getBestArm64Profile(best))
+            cout << "best arm64 level: " << PF::profileName(best) << endl;
     }
 
     // Perform the test
@@ -383,7 +657,12 @@ public:
         test_outOfRange();
         test_implications();
         test_vectorLengths();
+        test_profileTables();
+        test_profileResults();
+        test_unknownIsNotNo();
+        test_bestProfile();
         test_print();
+        test_printProfiles();
         test_cpuinfo();
     }
 

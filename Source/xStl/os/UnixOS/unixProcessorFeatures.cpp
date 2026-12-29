@@ -43,8 +43,10 @@
 // System headers come first: xStl/types.h defines the 'uint' macro, which
 // breaks the system headers that are included after it.
 #if defined(__linux__)
+    #include <stdio.h>
     #include <sys/auxv.h>
     #include <sys/syscall.h>
+    #include <sys/utsname.h>
     #include <unistd.h>
 #endif
 
@@ -95,8 +97,17 @@
     #ifndef HWCAP_FPHP
         #define HWCAP_FPHP (1UL << 9)
     #endif
+    #ifndef HWCAP_ASIMDRDM
+        #define HWCAP_ASIMDRDM (1UL << 12)
+    #endif
     #ifndef HWCAP_ASIMDDP
         #define HWCAP_ASIMDDP (1UL << 20)
+    #endif
+    #ifndef HWCAP_DIT
+        #define HWCAP_DIT (1UL << 24)
+    #endif
+    #ifndef HWCAP_ASIMDFHM
+        #define HWCAP_ASIMDFHM (1UL << 14)
     #endif
     #ifndef HWCAP_JSCVT
         #define HWCAP_JSCVT (1UL << 13)
@@ -229,6 +240,12 @@
     #ifndef RISCV_HWPROBE_KEY_IMA_EXT_0
         #define RISCV_HWPROBE_KEY_IMA_EXT_0 4
     #endif
+    #ifndef RISCV_HWPROBE_KEY_BASE_BEHAVIOR
+        #define RISCV_HWPROBE_KEY_BASE_BEHAVIOR 3
+    #endif
+    #ifndef RISCV_HWPROBE_BASE_BEHAVIOR_IMA
+        #define RISCV_HWPROBE_BASE_BEHAVIOR_IMA (1ULL << 0)
+    #endif
     #ifndef RISCV_HWPROBE_EXT_ZBA
         #define RISCV_HWPROBE_EXT_ZBA (1ULL << 3)
     #endif
@@ -259,14 +276,26 @@
     #ifndef RISCV_HWPROBE_EXT_ZVKNHB
         #define RISCV_HWPROBE_EXT_ZVKNHB (1ULL << 23)
     #endif
+    #ifndef RISCV_HWPROBE_EXT_ZKT
+        #define RISCV_HWPROBE_EXT_ZKT (1ULL << 16)
+    #endif
+    #ifndef RISCV_HWPROBE_EXT_ZVKT
+        #define RISCV_HWPROBE_EXT_ZVKT (1ULL << 26)
+    #endif
     #ifndef RISCV_HWPROBE_EXT_ZFH
         #define RISCV_HWPROBE_EXT_ZFH (1ULL << 27)
     #endif
     #ifndef RISCV_HWPROBE_EXT_ZFHMIN
         #define RISCV_HWPROBE_EXT_ZFHMIN (1ULL << 28)
     #endif
+    #ifndef RISCV_HWPROBE_EXT_ZIHINTNTL
+        #define RISCV_HWPROBE_EXT_ZIHINTNTL (1ULL << 29)
+    #endif
     #ifndef RISCV_HWPROBE_EXT_ZVFH
         #define RISCV_HWPROBE_EXT_ZVFH (1ULL << 30)
+    #endif
+    #ifndef RISCV_HWPROBE_EXT_ZVFHMIN
+        #define RISCV_HWPROBE_EXT_ZVFHMIN (1ULL << 31)
     #endif
     #ifndef RISCV_HWPROBE_EXT_ZFA
         #define RISCV_HWPROBE_EXT_ZFA (1ULL << 32)
@@ -293,24 +322,45 @@ struct cRiscvHwprobePair
 };
 #endif
 
-#if defined(__linux__) && (defined(__aarch64__) || defined(__arm__) || defined(__riscv))
-// True if any bit of @a mask is set in an AT_HWCAP or AT_HWCAP2 word
-bool hasHwcap(unsigned long word, unsigned long mask)
-{
-    return (word & mask) != 0;
-}
-#endif
+#if defined(__linux__)
+// The kernel versions below are major * 100 + minor. The oldest kernel that
+// the detection is written for is 5.10; a kernel older than the version that
+// defines a bit leaves the bit unknown, so an old kernel cannot report a
+// missing feature by mistake.
+const int KERNEL_BASELINE = 510;
+// A bit that is defined by the kernel of this version: riscv_hwprobe IMA_EXT_0
+// (its bits up to ZICOND were checked against the 6.6 uapi header)
+const int KERNEL_HWPROBE_EXT = 606;
+// A bit only known when the kernel sets it: the kernel that defines it is not
+// verified here, so a clear bit means "unknown", not "missing"
+const int KNOWN_IF_SET = -1;
 
-#if defined(__APPLE__) && defined(__aarch64__)
-// Reads an integer sysctl key. Returns false if the key does not exist, so
-// an older macOS that lacks a newer key reports the feature as false.
-bool readSysctlFlag(const char* name)
+// The running kernel as major * 100 + minor, or 0 when uname does not say
+int readKernelVersion()
 {
-    int value = 0;
-    size_t size = sizeof(value);
-    if (sysctlbyname(name, &value, &size, NULL, 0) != 0)
-        return false;
-    return value != 0;
+    struct utsname name;
+    int major = 0;
+    int minor = 0;
+    if (uname(&name) != 0 || sscanf(name.release, "%d.%d", &major, &minor) != 2)
+        return 0;
+    return major * 100 + minor;
+}
+
+int kernelVersion()
+{
+    static const int version = readKernelVersion();
+    return version;
+}
+
+// Sets @a feature from one bit of a word. A set bit is always known, since the
+// kernel defines it. A clear bit is known (and reports the feature missing)
+// only when the running kernel is at least @a minKernel.
+void setBitIf(cProcessorDetection& d, cProcessorFeatures::Feature feature,
+    unsigned long long word, unsigned long long mask, int minKernel = KERNEL_BASELINE)
+{
+    const bool set = (word & mask) != 0;
+    if (set || (minKernel != KNOWN_IF_SET && kernelVersion() >= minKernel))
+        d.setIf(feature, set);
 }
 #endif
 
@@ -322,43 +372,48 @@ void detectArm64Linux(cProcessorDetection& d)
     const unsigned long hwcap = getauxval(AT_HWCAP);
     const unsigned long hwcap2 = getauxval(AT_HWCAP2);
 
-    d.setIf(cProcessorFeatures::ARM64_ATOMICS, hasHwcap(hwcap, HWCAP_ATOMICS));
-    d.setIf(cProcessorFeatures::ARM64_RCPC, hasHwcap(hwcap, HWCAP_LRCPC));
-    d.setIf(cProcessorFeatures::ARM64_FP16, hasHwcap(hwcap, HWCAP_FPHP));
-    d.setIf(cProcessorFeatures::ARM64_FP, hasHwcap(hwcap, HWCAP_FP));
-    d.setIf(cProcessorFeatures::ARM64_ASIMD, hasHwcap(hwcap, HWCAP_ASIMD));
-    d.setIf(cProcessorFeatures::ARM64_DOTPROD, hasHwcap(hwcap, HWCAP_ASIMDDP));
-    d.setIf(cProcessorFeatures::ARM64_JSCVT, hasHwcap(hwcap, HWCAP_JSCVT));
-    d.setIf(cProcessorFeatures::ARM64_FCMA, hasHwcap(hwcap, HWCAP_FCMA));
-    d.setIf(cProcessorFeatures::ARM64_FLAGM, hasHwcap(hwcap, HWCAP_FLAGM));
-    d.setIf(cProcessorFeatures::ARM64_AES, hasHwcap(hwcap, HWCAP_AES));
-    d.setIf(cProcessorFeatures::ARM64_PMULL, hasHwcap(hwcap, HWCAP_PMULL));
-    d.setIf(cProcessorFeatures::ARM64_SHA1, hasHwcap(hwcap, HWCAP_SHA1));
-    d.setIf(cProcessorFeatures::ARM64_SHA2, hasHwcap(hwcap, HWCAP_SHA2));
-    d.setIf(cProcessorFeatures::ARM64_SHA3, hasHwcap(hwcap, HWCAP_SHA3));
-    d.setIf(cProcessorFeatures::ARM64_SHA512, hasHwcap(hwcap, HWCAP_SHA512));
-    d.setIf(cProcessorFeatures::ARM64_SM3, hasHwcap(hwcap, HWCAP_SM3));
-    d.setIf(cProcessorFeatures::ARM64_SM4, hasHwcap(hwcap, HWCAP_SM4));
-    d.setIf(cProcessorFeatures::ARM64_CRC32, hasHwcap(hwcap, HWCAP_CRC32));
-    d.setIf(cProcessorFeatures::ARM64_SVE, hasHwcap(hwcap, HWCAP_SVE));
-    d.setIf(cProcessorFeatures::ARM64_DCPOP, hasHwcap(hwcap, HWCAP_DCPOP));
-    d.setIf(cProcessorFeatures::ARM64_LSE2, hasHwcap(hwcap, HWCAP_USCAT));
-    d.setIf(cProcessorFeatures::ARM64_RCPC2, hasHwcap(hwcap, HWCAP_ILRCPC));
-    d.setIf(cProcessorFeatures::ARM64_SSBS, hasHwcap(hwcap, HWCAP_SSBS));
-    d.setIf(cProcessorFeatures::ARM64_SB, hasHwcap(hwcap, HWCAP_SB));
+    setBitIf(d, cProcessorFeatures::ARM64_ATOMICS, hwcap, HWCAP_ATOMICS);
+    setBitIf(d, cProcessorFeatures::ARM64_RCPC, hwcap, HWCAP_LRCPC);
+    setBitIf(d, cProcessorFeatures::ARM64_FP16, hwcap, HWCAP_FPHP);
+    setBitIf(d, cProcessorFeatures::ARM64_FP, hwcap, HWCAP_FP);
+    setBitIf(d, cProcessorFeatures::ARM64_ASIMD, hwcap, HWCAP_ASIMD);
+    setBitIf(d, cProcessorFeatures::ARM64_RDM, hwcap, HWCAP_ASIMDRDM);
+    setBitIf(d, cProcessorFeatures::ARM64_DOTPROD, hwcap, HWCAP_ASIMDDP);
+    setBitIf(d, cProcessorFeatures::ARM64_JSCVT, hwcap, HWCAP_JSCVT);
+    setBitIf(d, cProcessorFeatures::ARM64_FCMA, hwcap, HWCAP_FCMA);
+    setBitIf(d, cProcessorFeatures::ARM64_FLAGM, hwcap, HWCAP_FLAGM);
+    setBitIf(d, cProcessorFeatures::ARM64_AES, hwcap, HWCAP_AES);
+    setBitIf(d, cProcessorFeatures::ARM64_PMULL, hwcap, HWCAP_PMULL);
+    setBitIf(d, cProcessorFeatures::ARM64_SHA1, hwcap, HWCAP_SHA1);
+    setBitIf(d, cProcessorFeatures::ARM64_SHA2, hwcap, HWCAP_SHA2);
+    setBitIf(d, cProcessorFeatures::ARM64_SHA3, hwcap, HWCAP_SHA3);
+    setBitIf(d, cProcessorFeatures::ARM64_SHA512, hwcap, HWCAP_SHA512);
+    setBitIf(d, cProcessorFeatures::ARM64_SM3, hwcap, HWCAP_SM3);
+    setBitIf(d, cProcessorFeatures::ARM64_SM4, hwcap, HWCAP_SM4);
+    setBitIf(d, cProcessorFeatures::ARM64_CRC32, hwcap, HWCAP_CRC32);
+    setBitIf(d, cProcessorFeatures::ARM64_SVE, hwcap, HWCAP_SVE);
+    setBitIf(d, cProcessorFeatures::ARM64_DCPOP, hwcap, HWCAP_DCPOP);
+    setBitIf(d, cProcessorFeatures::ARM64_LSE2, hwcap, HWCAP_USCAT);
+    setBitIf(d, cProcessorFeatures::ARM64_RCPC2, hwcap, HWCAP_ILRCPC);
+    setBitIf(d, cProcessorFeatures::ARM64_SSBS, hwcap, HWCAP_SSBS);
+    setBitIf(d, cProcessorFeatures::ARM64_SB, hwcap, HWCAP_SB);
     // PACA is the architected address authentication (FEAT_PAuth)
-    d.setIf(cProcessorFeatures::ARM64_PAUTH, hasHwcap(hwcap, HWCAP_PACA));
+    setBitIf(d, cProcessorFeatures::ARM64_PAUTH, hwcap, HWCAP_PACA);
 
-    d.setIf(cProcessorFeatures::ARM64_DPB2, hasHwcap(hwcap2, HWCAP2_DCPODP));
-    d.setIf(cProcessorFeatures::ARM64_SVE2, hasHwcap(hwcap2, HWCAP2_SVE2));
-    d.setIf(cProcessorFeatures::ARM64_FLAGM2, hasHwcap(hwcap2, HWCAP2_FLAGM2));
-    d.setIf(cProcessorFeatures::ARM64_FRINTTS, hasHwcap(hwcap2, HWCAP2_FRINT));
-    d.setIf(cProcessorFeatures::ARM64_I8MM, hasHwcap(hwcap2, HWCAP2_I8MM));
-    d.setIf(cProcessorFeatures::ARM64_BF16, hasHwcap(hwcap2, HWCAP2_BF16));
-    d.setIf(cProcessorFeatures::ARM64_RNG, hasHwcap(hwcap2, HWCAP2_RNG));
-    d.setIf(cProcessorFeatures::ARM64_BTI, hasHwcap(hwcap2, HWCAP2_BTI));
-    d.setIf(cProcessorFeatures::ARM64_MTE, hasHwcap(hwcap2, HWCAP2_MTE));
-    d.setIf(cProcessorFeatures::ARM64_SME, hasHwcap(hwcap2, HWCAP2_SME));
+    setBitIf(d, cProcessorFeatures::ARM64_DPB2, hwcap2, HWCAP2_DCPODP);
+    // SVE2 and SME were defined by kernels after the baseline (believed 5.14 and 5.19)
+    setBitIf(d, cProcessorFeatures::ARM64_SVE2, hwcap2, HWCAP2_SVE2, 514);
+    setBitIf(d, cProcessorFeatures::ARM64_FLAGM2, hwcap2, HWCAP2_FLAGM2);
+    setBitIf(d, cProcessorFeatures::ARM64_FRINTTS, hwcap2, HWCAP2_FRINT);
+    setBitIf(d, cProcessorFeatures::ARM64_I8MM, hwcap2, HWCAP2_I8MM);
+    setBitIf(d, cProcessorFeatures::ARM64_BF16, hwcap2, HWCAP2_BF16);
+    setBitIf(d, cProcessorFeatures::ARM64_RNG, hwcap2, HWCAP2_RNG);
+    setBitIf(d, cProcessorFeatures::ARM64_BTI, hwcap2, HWCAP2_BTI);
+    setBitIf(d, cProcessorFeatures::ARM64_MTE, hwcap2, HWCAP2_MTE);
+    setBitIf(d, cProcessorFeatures::ARM64_SME, hwcap2, HWCAP2_SME, 519);
+    // The HWCAP_DIT bit: its kernel version is not verified, so a clear bit is unknown
+    setBitIf(d, cProcessorFeatures::ARM64_DIT, hwcap, HWCAP_DIT, KNOWN_IF_SET);
+    setBitIf(d, cProcessorFeatures::ARM64_FHM, hwcap, HWCAP_ASIMDFHM);
 
     // The SVE vector length is per thread; this is the length of the calling
     // thread, which is what the kernel reports for the vector registers.
@@ -372,45 +427,61 @@ void detectArm64Linux(cProcessorDetection& d)
 #endif
 
 #if defined(__APPLE__) && defined(__aarch64__)
+// Sets @a feature from a sysctl key. A missing key leaves the feature unknown.
+void setSysctlIf(cProcessorDetection& d, cProcessorFeatures::Feature feature, const char* name)
+{
+    int value = 0;
+    size_t size = sizeof(value);
+    if (sysctlbyname(name, &value, &size, NULL, 0) == 0)
+        d.setIf(feature, value != 0);
+}
+
 // Detects the AArch64 features of Apple silicon with the hw.optional.arm
 // sysctl keys. Features without a key (SVE, SVE2, SM3, SM4, MTE) report false.
 void detectArm64Apple(cProcessorDetection& d)
 {
-    d.setIf(cProcessorFeatures::ARM64_ATOMICS, readSysctlFlag("hw.optional.arm.FEAT_LSE"));
-    d.setIf(cProcessorFeatures::ARM64_RCPC, readSysctlFlag("hw.optional.arm.FEAT_LRCPC"));
-    d.setIf(cProcessorFeatures::ARM64_FP16, readSysctlFlag("hw.optional.arm.FEAT_FP16"));
-    d.setIf(cProcessorFeatures::ARM64_FP, readSysctlFlag("hw.optional.floatingpoint"));
-    d.setIf(cProcessorFeatures::ARM64_ASIMD, readSysctlFlag("hw.optional.AdvSIMD"));
-    d.setIf(cProcessorFeatures::ARM64_DOTPROD, readSysctlFlag("hw.optional.arm.FEAT_DotProd"));
-    d.setIf(cProcessorFeatures::ARM64_I8MM, readSysctlFlag("hw.optional.arm.FEAT_I8MM"));
-    d.setIf(cProcessorFeatures::ARM64_BF16, readSysctlFlag("hw.optional.arm.FEAT_BF16"));
-    d.setIf(cProcessorFeatures::ARM64_LSE2, readSysctlFlag("hw.optional.arm.FEAT_LSE2"));
-    d.setIf(cProcessorFeatures::ARM64_RCPC2, readSysctlFlag("hw.optional.arm.FEAT_LRCPC2"));
-    d.setIf(cProcessorFeatures::ARM64_JSCVT, readSysctlFlag("hw.optional.arm.FEAT_JSCVT"));
-    d.setIf(cProcessorFeatures::ARM64_FCMA, readSysctlFlag("hw.optional.arm.FEAT_FCMA"));
-    d.setIf(cProcessorFeatures::ARM64_FRINTTS, readSysctlFlag("hw.optional.arm.FEAT_FRINTTS"));
-    d.setIf(cProcessorFeatures::ARM64_FLAGM, readSysctlFlag("hw.optional.arm.FEAT_FlagM"));
-    d.setIf(cProcessorFeatures::ARM64_FLAGM2, readSysctlFlag("hw.optional.arm.FEAT_FlagM2"));
-    d.setIf(cProcessorFeatures::ARM64_AES, readSysctlFlag("hw.optional.arm.FEAT_AES"));
-    d.setIf(cProcessorFeatures::ARM64_PMULL, readSysctlFlag("hw.optional.arm.FEAT_PMULL"));
-    d.setIf(cProcessorFeatures::ARM64_SHA1, readSysctlFlag("hw.optional.arm.FEAT_SHA1"));
-    d.setIf(cProcessorFeatures::ARM64_SHA2, readSysctlFlag("hw.optional.arm.FEAT_SHA256"));
-    d.setIf(cProcessorFeatures::ARM64_SHA3, readSysctlFlag("hw.optional.arm.FEAT_SHA3"));
-    d.setIf(cProcessorFeatures::ARM64_SHA512, readSysctlFlag("hw.optional.arm.FEAT_SHA512"));
+    setSysctlIf(d, cProcessorFeatures::ARM64_ATOMICS, "hw.optional.arm.FEAT_LSE");
+    setSysctlIf(d, cProcessorFeatures::ARM64_RCPC, "hw.optional.arm.FEAT_LRCPC");
+    setSysctlIf(d, cProcessorFeatures::ARM64_FP16, "hw.optional.arm.FEAT_FP16");
+    setSysctlIf(d, cProcessorFeatures::ARM64_FP, "hw.optional.floatingpoint");
+    // The key of Advanced SIMD is hw.optional.arm.AdvSIMD; hw.optional.neon is the older name
+    setSysctlIf(d, cProcessorFeatures::ARM64_ASIMD, "hw.optional.arm.AdvSIMD");
+    if (!d.isKnown(cProcessorFeatures::ARM64_ASIMD))
+        setSysctlIf(d, cProcessorFeatures::ARM64_ASIMD, "hw.optional.neon");
+    setSysctlIf(d, cProcessorFeatures::ARM64_RDM, "hw.optional.arm.FEAT_RDM");
+    setSysctlIf(d, cProcessorFeatures::ARM64_FHM, "hw.optional.arm.FEAT_FHM");
+    setSysctlIf(d, cProcessorFeatures::ARM64_DOTPROD, "hw.optional.arm.FEAT_DotProd");
+    setSysctlIf(d, cProcessorFeatures::ARM64_I8MM, "hw.optional.arm.FEAT_I8MM");
+    setSysctlIf(d, cProcessorFeatures::ARM64_BF16, "hw.optional.arm.FEAT_BF16");
+    setSysctlIf(d, cProcessorFeatures::ARM64_LSE2, "hw.optional.arm.FEAT_LSE2");
+    setSysctlIf(d, cProcessorFeatures::ARM64_RCPC2, "hw.optional.arm.FEAT_LRCPC2");
+    setSysctlIf(d, cProcessorFeatures::ARM64_JSCVT, "hw.optional.arm.FEAT_JSCVT");
+    setSysctlIf(d, cProcessorFeatures::ARM64_FCMA, "hw.optional.arm.FEAT_FCMA");
+    setSysctlIf(d, cProcessorFeatures::ARM64_FRINTTS, "hw.optional.arm.FEAT_FRINTTS");
+    setSysctlIf(d, cProcessorFeatures::ARM64_FLAGM, "hw.optional.arm.FEAT_FlagM");
+    setSysctlIf(d, cProcessorFeatures::ARM64_FLAGM2, "hw.optional.arm.FEAT_FlagM2");
+    setSysctlIf(d, cProcessorFeatures::ARM64_AES, "hw.optional.arm.FEAT_AES");
+    setSysctlIf(d, cProcessorFeatures::ARM64_PMULL, "hw.optional.arm.FEAT_PMULL");
+    setSysctlIf(d, cProcessorFeatures::ARM64_SHA1, "hw.optional.arm.FEAT_SHA1");
+    setSysctlIf(d, cProcessorFeatures::ARM64_SHA2, "hw.optional.arm.FEAT_SHA256");
+    setSysctlIf(d, cProcessorFeatures::ARM64_SHA3, "hw.optional.arm.FEAT_SHA3");
+    setSysctlIf(d, cProcessorFeatures::ARM64_SHA512, "hw.optional.arm.FEAT_SHA512");
     // CRC32 also has the legacy key of older macOS releases
-    d.setIf(cProcessorFeatures::ARM64_CRC32, readSysctlFlag("hw.optional.arm.FEAT_CRC32") ||
-        readSysctlFlag("hw.optional.armv8_crc32"));
-    d.setIf(cProcessorFeatures::ARM64_SB, readSysctlFlag("hw.optional.arm.FEAT_SB"));
-    d.setIf(cProcessorFeatures::ARM64_SSBS, readSysctlFlag("hw.optional.arm.FEAT_SSBS"));
-    d.setIf(cProcessorFeatures::ARM64_BTI, readSysctlFlag("hw.optional.arm.FEAT_BTI"));
-    d.setIf(cProcessorFeatures::ARM64_PAUTH, readSysctlFlag("hw.optional.arm.FEAT_PAuth"));
-    d.setIf(cProcessorFeatures::ARM64_DCPOP, readSysctlFlag("hw.optional.arm.FEAT_DPB"));
-    d.setIf(cProcessorFeatures::ARM64_DPB2, readSysctlFlag("hw.optional.arm.FEAT_DPB2"));
-    d.setIf(cProcessorFeatures::ARM64_RNG, readSysctlFlag("hw.optional.arm.FEAT_RNG"));
-    d.setIf(cProcessorFeatures::ARM64_SME, readSysctlFlag("hw.optional.arm.FEAT_SME"));
+    setSysctlIf(d, cProcessorFeatures::ARM64_CRC32, "hw.optional.arm.FEAT_CRC32");
+    if (!d.isKnown(cProcessorFeatures::ARM64_CRC32))
+        setSysctlIf(d, cProcessorFeatures::ARM64_CRC32, "hw.optional.armv8_crc32");
+    setSysctlIf(d, cProcessorFeatures::ARM64_DIT, "hw.optional.arm.FEAT_DIT");
+    setSysctlIf(d, cProcessorFeatures::ARM64_SB, "hw.optional.arm.FEAT_SB");
+    setSysctlIf(d, cProcessorFeatures::ARM64_SSBS, "hw.optional.arm.FEAT_SSBS");
+    setSysctlIf(d, cProcessorFeatures::ARM64_BTI, "hw.optional.arm.FEAT_BTI");
+    setSysctlIf(d, cProcessorFeatures::ARM64_PAUTH, "hw.optional.arm.FEAT_PAuth");
+    setSysctlIf(d, cProcessorFeatures::ARM64_DCPOP, "hw.optional.arm.FEAT_DPB");
+    setSysctlIf(d, cProcessorFeatures::ARM64_DPB2, "hw.optional.arm.FEAT_DPB2");
+    setSysctlIf(d, cProcessorFeatures::ARM64_RNG, "hw.optional.arm.FEAT_RNG");
+    setSysctlIf(d, cProcessorFeatures::ARM64_SME, "hw.optional.arm.FEAT_SME");
 
-    // Always false: this build reads no sysctl key for ARM64_SVE, ARM64_SVE2,
-    // ARM64_MTE, ARM64_SM3 and ARM64_SM4, so they are not reported.
+    // This build reads no sysctl key for ARM64_SVE, ARM64_SVE2, ARM64_MTE,
+    // ARM64_SM3 and ARM64_SM4, so they have no source here (not detectable).
 }
 #endif
 
@@ -421,17 +492,17 @@ void detectArm32Linux(cProcessorDetection& d)
     const unsigned long hwcap = getauxval(AT_HWCAP);
     const unsigned long hwcap2 = getauxval(AT_HWCAP2);
 
-    d.setIf(cProcessorFeatures::ARM32_NEON, hasHwcap(hwcap, HWCAP_NEON));
-    d.setIf(cProcessorFeatures::ARM32_VFPV3, hasHwcap(hwcap, HWCAP_VFPv3));
-    d.setIf(cProcessorFeatures::ARM32_VFPV4, hasHwcap(hwcap, HWCAP_VFPv4));
-    d.setIf(cProcessorFeatures::ARM32_IDIV_ARM, hasHwcap(hwcap, HWCAP_IDIVA));
-    d.setIf(cProcessorFeatures::ARM32_IDIV_THUMB, hasHwcap(hwcap, HWCAP_IDIVT));
+    setBitIf(d, cProcessorFeatures::ARM32_NEON, hwcap, HWCAP_NEON);
+    setBitIf(d, cProcessorFeatures::ARM32_VFPV3, hwcap, HWCAP_VFPv3);
+    setBitIf(d, cProcessorFeatures::ARM32_VFPV4, hwcap, HWCAP_VFPv4);
+    setBitIf(d, cProcessorFeatures::ARM32_IDIV_ARM, hwcap, HWCAP_IDIVA);
+    setBitIf(d, cProcessorFeatures::ARM32_IDIV_THUMB, hwcap, HWCAP_IDIVT);
 
-    d.setIf(cProcessorFeatures::ARM32_AES, hasHwcap(hwcap2, HWCAP2_AES));
-    d.setIf(cProcessorFeatures::ARM32_PMULL, hasHwcap(hwcap2, HWCAP2_PMULL));
-    d.setIf(cProcessorFeatures::ARM32_SHA1, hasHwcap(hwcap2, HWCAP2_SHA1));
-    d.setIf(cProcessorFeatures::ARM32_SHA2, hasHwcap(hwcap2, HWCAP2_SHA2));
-    d.setIf(cProcessorFeatures::ARM32_CRC32, hasHwcap(hwcap2, HWCAP2_CRC32));
+    setBitIf(d, cProcessorFeatures::ARM32_AES, hwcap2, HWCAP2_AES);
+    setBitIf(d, cProcessorFeatures::ARM32_PMULL, hwcap2, HWCAP2_PMULL);
+    setBitIf(d, cProcessorFeatures::ARM32_SHA1, hwcap2, HWCAP2_SHA1);
+    setBitIf(d, cProcessorFeatures::ARM32_SHA2, hwcap2, HWCAP2_SHA2);
+    setBitIf(d, cProcessorFeatures::ARM32_CRC32, hwcap2, HWCAP2_CRC32);
 }
 #endif
 
@@ -441,14 +512,15 @@ void detectArm32Linux(cProcessorDetection& d)
 void detectRiscvLetters(cProcessorDetection& d)
 {
     const unsigned long hwcap = getauxval(AT_HWCAP);
-    d.setIf(cProcessorFeatures::RISCV_I, hasHwcap(hwcap, 1UL << ('i' - 'a')));
-    d.setIf(cProcessorFeatures::RISCV_M, hasHwcap(hwcap, 1UL << ('m' - 'a')));
-    d.setIf(cProcessorFeatures::RISCV_A, hasHwcap(hwcap, 1UL << ('a' - 'a')));
-    d.setIf(cProcessorFeatures::RISCV_F, hasHwcap(hwcap, 1UL << ('f' - 'a')));
-    d.setIf(cProcessorFeatures::RISCV_D, hasHwcap(hwcap, 1UL << ('d' - 'a')));
-    d.setIf(cProcessorFeatures::RISCV_Q, hasHwcap(hwcap, 1UL << ('q' - 'a')));
-    d.setIf(cProcessorFeatures::RISCV_C, hasHwcap(hwcap, 1UL << ('c' - 'a')));
-    d.setIf(cProcessorFeatures::RISCV_V, hasHwcap(hwcap, 1UL << ('v' - 'a')));
+    setBitIf(d, cProcessorFeatures::RISCV_I, hwcap, 1UL << ('i' - 'a'));
+    setBitIf(d, cProcessorFeatures::RISCV_M, hwcap, 1UL << ('m' - 'a'));
+    setBitIf(d, cProcessorFeatures::RISCV_A, hwcap, 1UL << ('a' - 'a'));
+    setBitIf(d, cProcessorFeatures::RISCV_F, hwcap, 1UL << ('f' - 'a'));
+    setBitIf(d, cProcessorFeatures::RISCV_D, hwcap, 1UL << ('d' - 'a'));
+    setBitIf(d, cProcessorFeatures::RISCV_Q, hwcap, 1UL << ('q' - 'a'));
+    setBitIf(d, cProcessorFeatures::RISCV_C, hwcap, 1UL << ('c' - 'a'));
+    // The V letter bit: the kernel version that defines it is not verified here
+    setBitIf(d, cProcessorFeatures::RISCV_V, hwcap, 1UL << ('v' - 'a'), KNOWN_IF_SET);
 }
 
 // Reads VLMAX for 8 bit elements and LMUL 1, which is VLEN / 8 bytes. The
@@ -467,6 +539,25 @@ unsigned int readRiscvVectorBytes()
     return (unsigned int)vlmax;
 }
 
+// Detects the base instruction set from riscv_hwprobe BASE_BEHAVIOR. When the
+// kernel reports the IMA base, the Zicsr and Zifencei instructions are part of
+// it, so both are present. Without the IMA bit nothing is set, so they stay
+// unknown.
+void detectRiscvBaseBehavior(cProcessorDetection& d)
+{
+    cRiscvHwprobePair pair;
+    pair.m_key = RISCV_HWPROBE_KEY_BASE_BEHAVIOR;
+    pair.m_value = 0;
+    long result = syscall(__NR_riscv_hwprobe, &pair, 1UL, 0UL, (void*)NULL, 0UL);
+    if (result != 0 || pair.m_key != RISCV_HWPROBE_KEY_BASE_BEHAVIOR)
+        return;
+    if ((pair.m_value & RISCV_HWPROBE_BASE_BEHAVIOR_IMA) != 0)
+    {
+        d.setIf(cProcessorFeatures::RISCV_ZICSR, true);
+        d.setIf(cProcessorFeatures::RISCV_ZIFENCEI, true);
+    }
+}
+
 // Detects the RISC-V extensions with riscv_hwprobe. A kernel without the call
 // (ENOSYS) leaves every extension beyond the letters false. A bit the kernel
 // does not know is false too. The features with no bit in the uapi header
@@ -483,26 +574,31 @@ void detectRiscvHwprobe(cProcessorDetection& d)
         return;
 
     const unsigned long long value = pair.m_value;
-    d.setIf(cProcessorFeatures::RISCV_ZBA, (value & RISCV_HWPROBE_EXT_ZBA) != 0);
-    d.setIf(cProcessorFeatures::RISCV_ZBB, (value & RISCV_HWPROBE_EXT_ZBB) != 0);
-    d.setIf(cProcessorFeatures::RISCV_ZBS, (value & RISCV_HWPROBE_EXT_ZBS) != 0);
-    d.setIf(cProcessorFeatures::RISCV_ZBC, (value & RISCV_HWPROBE_EXT_ZBC) != 0);
-    d.setIf(cProcessorFeatures::RISCV_ZICOND, (value & RISCV_HWPROBE_EXT_ZICOND) != 0);
-    d.setIf(cProcessorFeatures::RISCV_ZFH, (value & RISCV_HWPROBE_EXT_ZFH) != 0);
-    d.setIf(cProcessorFeatures::RISCV_ZFHMIN, (value & RISCV_HWPROBE_EXT_ZFHMIN) != 0);
-    d.setIf(cProcessorFeatures::RISCV_ZFA, (value & RISCV_HWPROBE_EXT_ZFA) != 0);
-    d.setIf(cProcessorFeatures::RISCV_ZICBOZ, (value & RISCV_HWPROBE_EXT_ZICBOZ) != 0);
-    d.setIf(cProcessorFeatures::RISCV_ZIHINTPAUSE, (value & RISCV_HWPROBE_EXT_ZIHINTPAUSE) != 0);
-    d.setIf(cProcessorFeatures::RISCV_ZACAS, (value & RISCV_HWPROBE_EXT_ZACAS) != 0);
-    d.setIf(cProcessorFeatures::RISCV_ZVBB, (value & RISCV_HWPROBE_EXT_ZVBB) != 0);
-    d.setIf(cProcessorFeatures::RISCV_ZVBC, (value & RISCV_HWPROBE_EXT_ZVBC) != 0);
-    d.setIf(cProcessorFeatures::RISCV_ZVKNED, (value & RISCV_HWPROBE_EXT_ZVKNED) != 0);
-    d.setIf(cProcessorFeatures::RISCV_ZVKNHA, (value & RISCV_HWPROBE_EXT_ZVKNHA) != 0);
-    d.setIf(cProcessorFeatures::RISCV_ZVKNHB, (value & RISCV_HWPROBE_EXT_ZVKNHB) != 0);
-    d.setIf(cProcessorFeatures::RISCV_ZVFH, (value & RISCV_HWPROBE_EXT_ZVFH) != 0);
+    setBitIf(d, cProcessorFeatures::RISCV_ZBA, value, RISCV_HWPROBE_EXT_ZBA, KERNEL_HWPROBE_EXT);
+    setBitIf(d, cProcessorFeatures::RISCV_ZBB, value, RISCV_HWPROBE_EXT_ZBB, KERNEL_HWPROBE_EXT);
+    setBitIf(d, cProcessorFeatures::RISCV_ZBS, value, RISCV_HWPROBE_EXT_ZBS, KERNEL_HWPROBE_EXT);
+    setBitIf(d, cProcessorFeatures::RISCV_ZBC, value, RISCV_HWPROBE_EXT_ZBC, KERNEL_HWPROBE_EXT);
+    setBitIf(d, cProcessorFeatures::RISCV_ZICOND, value, RISCV_HWPROBE_EXT_ZICOND, KERNEL_HWPROBE_EXT);
+    setBitIf(d, cProcessorFeatures::RISCV_ZFH, value, RISCV_HWPROBE_EXT_ZFH, KERNEL_HWPROBE_EXT);
+    setBitIf(d, cProcessorFeatures::RISCV_ZFHMIN, value, RISCV_HWPROBE_EXT_ZFHMIN, KERNEL_HWPROBE_EXT);
+    setBitIf(d, cProcessorFeatures::RISCV_ZFA, value, RISCV_HWPROBE_EXT_ZFA, KERNEL_HWPROBE_EXT);
+    setBitIf(d, cProcessorFeatures::RISCV_ZICBOZ, value, RISCV_HWPROBE_EXT_ZICBOZ, KERNEL_HWPROBE_EXT);
+    // The bit 36 is newer than the 6.6 uapi header (believed to need 6.8)
+    setBitIf(d, cProcessorFeatures::RISCV_ZIHINTPAUSE, value, RISCV_HWPROBE_EXT_ZIHINTPAUSE, 608);
+    setBitIf(d, cProcessorFeatures::RISCV_ZKT, value, RISCV_HWPROBE_EXT_ZKT, KERNEL_HWPROBE_EXT);
+    setBitIf(d, cProcessorFeatures::RISCV_ZVKT, value, RISCV_HWPROBE_EXT_ZVKT, KERNEL_HWPROBE_EXT);
+    setBitIf(d, cProcessorFeatures::RISCV_ZIHINTNTL, value, RISCV_HWPROBE_EXT_ZIHINTNTL, KERNEL_HWPROBE_EXT);
+    setBitIf(d, cProcessorFeatures::RISCV_ZVFHMIN, value, RISCV_HWPROBE_EXT_ZVFHMIN, KERNEL_HWPROBE_EXT);
+    setBitIf(d, cProcessorFeatures::RISCV_ZACAS, value, RISCV_HWPROBE_EXT_ZACAS, KERNEL_HWPROBE_EXT);
+    setBitIf(d, cProcessorFeatures::RISCV_ZVBB, value, RISCV_HWPROBE_EXT_ZVBB, KERNEL_HWPROBE_EXT);
+    setBitIf(d, cProcessorFeatures::RISCV_ZVBC, value, RISCV_HWPROBE_EXT_ZVBC, KERNEL_HWPROBE_EXT);
+    setBitIf(d, cProcessorFeatures::RISCV_ZVKNED, value, RISCV_HWPROBE_EXT_ZVKNED, KERNEL_HWPROBE_EXT);
+    setBitIf(d, cProcessorFeatures::RISCV_ZVKNHA, value, RISCV_HWPROBE_EXT_ZVKNHA, KERNEL_HWPROBE_EXT);
+    setBitIf(d, cProcessorFeatures::RISCV_ZVKNHB, value, RISCV_HWPROBE_EXT_ZVKNHB, KERNEL_HWPROBE_EXT);
+    setBitIf(d, cProcessorFeatures::RISCV_ZVFH, value, RISCV_HWPROBE_EXT_ZVFH, KERNEL_HWPROBE_EXT);
 
-    // Always false: no bit of this key is used for Zicbom, Zicntr, Zihpm and
-    // Zawrs, so they are not reported.
+    // No bit of this key is used for Zicbom, Zicntr, Zihpm and Zawrs, so they
+    // have no source here (not detectable).
 }
 #endif
 
@@ -526,11 +622,12 @@ void detectHostProcessorFeatures(cProcessorDetection& detection)
 
 #if defined(__linux__) && defined(__riscv)
     detectRiscvLetters(detection);
+    detectRiscvBaseBehavior(detection);
     detectRiscvHwprobe(detection);
     if (detection.test(cProcessorFeatures::RISCV_V))
         detection.m_riscvVectorBytes = readRiscvVectorBytes();
 #endif
 
-    // Windows ARM32, macOS and the RISC-V platforms beyond Linux have no
-    // source for the features above: they are left false.
+    // The platforms without a source for a feature leave it unknown, so a
+    // profile that needs it is UNKNOWN rather than NO.
 }
