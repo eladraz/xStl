@@ -54,6 +54,8 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
 #ifdef __APPLE__
 #include <limits.h>
 #endif
@@ -375,6 +377,41 @@ int64 cPosixFile::openAt(int dirfd, const char* path, int hostFlags,
                          uint32 mode)
 {
     return posixResult(::openat(dirfd, path, hostFlags, (mode_t)mode));
+}
+
+int64 cPosixFile::createUnnamed(const char* directory, uint32 mode)
+{
+#if defined(__linux__) && defined(O_TMPFILE)
+    int tmp = ::open(directory, O_TMPFILE | O_RDWR, (mode_t)mode);
+    if (tmp >= 0)
+    {
+        return tmp;
+    }
+    // Some file systems (network and FUSE mounts) refuse O_TMPFILE: use the name route
+    if (errno != EOPNOTSUPP && errno != EISDIR && errno != EINVAL)
+    {
+        return -(int64)errno;
+    }
+#endif
+    // The name is only needed for the unlink that follows mkstemp(3) at once
+    char name[1024];
+    int len = snprintf(name, sizeof(name), "%s/xstlXXXXXX", directory);
+    if (len < 0 || (size_t)len >= sizeof(name))
+    {
+        return -(int64)ENAMETOOLONG;
+    }
+    int fd = mkstemp(name);
+    if (fd < 0)
+    {
+        return -(int64)errno;
+    }
+    if (::unlink(name) != 0 || ::fchmod(fd, (mode_t)mode) != 0)
+    {
+        int err = errno;
+        ::close(fd);
+        return -(int64)err;
+    }
+    return fd;
 }
 
 int64 cPosixFile::close(int fd)

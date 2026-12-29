@@ -97,6 +97,17 @@ public:
     static int64 openAt(int dirfd, const char* path, int hostFlags,
                         uint32 mode);
 
+    /**
+     * @brief An unnamed read-write temporary file in 'directory' (the O_TMPFILE
+     *    equivalent). Linux opens with O_TMPFILE, so the file never has a name;
+     *    a file system that refuses O_TMPFILE, and every other host, use
+     *    mkstemp(3) and unlink(2) at once. The name route applies 'mode' with
+     *    fchmod(2), not masked by the umask as O_TMPFILE is. Returns the new fd
+     *    or -errno. The fd is not close-on-exec.
+     *    Windows: unsupported (throws, as the other calls).
+     */
+    static int64 createUnnamed(const char* directory, uint32 mode);
+
     /** @brief close(2). */
     static int64 close(int fd);
 

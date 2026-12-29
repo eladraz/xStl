@@ -63,6 +63,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <dirent.h>
 
 // posix_fadvise(2) advice values, for C libraries that do not define them
 #ifndef POSIX_FADV_NORMAL
@@ -494,6 +495,60 @@ public:
     }
 
 #if POSIX_FILE_TEST_UNIX
+    // The number of entries in a directory, with the libc
+    static int countEntries(const char* directory)
+    {
+        DIR* dir = opendir(directory);
+        TESTS_ASSERT(dir != NULL);
+        int count = 0;
+        while (readdir(dir) != NULL)
+        {
+            count++;
+        }
+        TESTS_ASSERT(closedir(dir) == 0);
+        return count;
+    }
+
+    // createUnnamed gives a read-write file that has no directory entry (the
+    // count is the same before and after, nlink is 0); the data reads back, the
+    // mode is applied, and a missing directory is ENOENT
+    void test_createUnnamed()
+    {
+        int before = countEntries(".");
+        int64 fd = cPosixFile::createUnnamed(".", 0600);
+        TESTS_ASSERT(fd >= 0);
+        TESTS_ASSERT(countEntries(".") == before);
+        checkUnnamed((int)fd);
+        TESTS_ASSERT(countEntries(".") == before);
+
+        // The same on a memory file system, where it is O_TMPFILE on Linux
+        if (access("/dev/shm", W_OK) == 0)
+        {
+            fd = cPosixFile::createUnnamed("/dev/shm", 0600);
+            TESTS_ASSERT(fd >= 0);
+            checkUnnamed((int)fd);
+        }
+        TESTS_ASSERT(cPosixFile::createUnnamed("pf_missing_dir", 0600) == -ENOENT);
+    }
+
+    // The fd has no name (nlink 0), the mode is 0600, and data written reads back
+    static void checkUnnamed(int fd)
+    {
+        struct stat st;
+        memset(&st, 0, sizeof(st));
+        TESTS_ASSERT(fstat(fd, &st) == 0);
+        TESTS_ASSERT(st.st_nlink == 0);
+        TESTS_ASSERT(st.st_size == 0);
+        TESTS_ASSERT((st.st_mode & 07777) == 0600);
+
+        TESTS_ASSERT(cPosixFile::write(fd, "unnamed", 7) == 7);
+        char back[8];
+        memset(back, 0, sizeof(back));
+        TESTS_ASSERT(cPosixFile::pread(fd, back, 7, 0) == 7);
+        TESTS_ASSERT(memcmp(back, "unnamed", 7) == 0);
+        TESTS_ASSERT(cPosixFile::close(fd) == 0);
+    }
+
     // fchmod sets the permission bits of the open file; fchown to the
     // process's own ids and the -1 "unchanged" form succeed; bad fd is EBADF
     void test_fchmodAndFchown()
@@ -548,6 +603,7 @@ public:
         TESTS_EXCEPTION(cPosixFile::fallocate(0, 0, 0, 1));
         TESTS_EXCEPTION(cPosixFile::fadvise(0, 0, 0, 0));
         TESTS_EXCEPTION(cPosixFile::flock(0, 0));
+        TESTS_EXCEPTION(cPosixFile::createUnnamed(".", 0600));
         TESTS_EXCEPTION(cPosixFile::fchmod(0, 0600));
         TESTS_EXCEPTION(cPosixFile::fchown(0, -1, -1));
     }
@@ -570,6 +626,7 @@ public:
         test_fallocate();
         test_fadvise();
         test_fchmodAndFchown();
+        test_createUnnamed();
 #if POSIX_FILE_TEST_LINUX
         test_eventfd();
 #else

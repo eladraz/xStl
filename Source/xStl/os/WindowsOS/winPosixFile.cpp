@@ -166,6 +166,11 @@ int64 cPosixFile::flock(int fd, int operation)
     POSIX_FILE_UNSUPPORTED();
 }
 
+int64 cPosixFile::createUnnamed(const char* directory, uint32 mode)
+{
+    POSIX_FILE_UNSUPPORTED();
+}
+
 int64 cPosixFile::fchmod(int fd, uint32 mode)
 {
     POSIX_FILE_UNSUPPORTED();
