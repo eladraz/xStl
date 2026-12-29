@@ -178,6 +178,53 @@ public:
         TESTS_ASSERT_EQUAL(actual, expected);
     }
 #endif
+#if defined(__linux__) && defined(__riscv) && (__riscv_xlen == 64)
+    // The extensions of the "isa" line of /proc/cpuinfo: the single letters
+    // of the first token and the underscore separated names after it. The
+    // line is lower case, for example rv64imafdch_zicsr_zba_zbb
+    static bool isaHas(const char* isa, const char* name)
+    {
+        size_t length = strlen(name);
+        const char* p = isa;
+        // Skip the "rv64" prefix
+        if (strncmp(p, "rv64", 4) == 0)
+            p += 4;
+        // A single letter extension is a letter of the first token
+        if (length == 1)
+        {
+            for (; *p != '\0' && *p != '_' && *p != '\n' && *p != '\r'; p++)
+                if (*p == name[0])
+                    return true;
+            return false;
+        }
+        // A named extension is a whole token between underscores
+        while (*p != '\0')
+        {
+            while (*p == '_')
+                p++;
+            const char* start = p;
+            while (*p != '\0' && *p != '_' && *p != '\n' && *p != '\r')
+                p++;
+            if ((size_t)(p - start) == length && strncmp(start, name, length) == 0)
+                return true;
+            if (*p == '\n' || *p == '\r')
+                break;
+        }
+        return false;
+    }
+
+    // Compare one feature with the extension of the same name in the isa line
+    void checkIsa(const char* isa, const char* name, PF::Feature feature)
+    {
+        bool expected = isaHas(isa, name);
+        bool actual = PF::isSupported(feature);
+        if (expected != actual)
+        {
+            cout << "cProcessorFeatures disagrees with the /proc/cpuinfo isa extension '" << name << "'" << endl;
+        }
+        TESTS_ASSERT_EQUAL(actual, expected);
+    }
+#endif
 
     // The architecture of the build is the host architecture
     void test_architecture()
@@ -393,8 +440,48 @@ public:
         checkCpuinfoFlag(line, "sse", PF::X86_SSE);
         checkCpuinfoFlag(line, "syscall", PF::X86_SCE);
         checkCpuinfoFlag(line, "lahf_lm", PF::X86_LAHF_SAHF);
+#elif defined(__linux__) && defined(__riscv) && (__riscv_xlen == 64)
+        FILE* f = fopen("/proc/cpuinfo", "r");
+        if (f == NULL)
+        {
+            cout << "SKIP: /proc/cpuinfo is not readable" << endl;
+            return;
+        }
+        static char line[4096];
+        bool found = false;
+        while (!found && fgets(line, sizeof(line), f) != NULL)
+        {
+            if (strncmp(line, "isa", 3) == 0)
+                found = true;
+        }
+        fclose(f);
+        const char* isa = strchr(line, ':');
+        if (!found || isa == NULL)
+        {
+            cout << "SKIP: /proc/cpuinfo has no isa line" << endl;
+            return;
+        }
+        isa++;
+        while (*isa == ' ' || *isa == '\t')
+            isa++;
+        checkIsa(isa, "i", PF::RISCV_I);
+        checkIsa(isa, "m", PF::RISCV_M);
+        checkIsa(isa, "a", PF::RISCV_A);
+        checkIsa(isa, "f", PF::RISCV_F);
+        checkIsa(isa, "d", PF::RISCV_D);
+        checkIsa(isa, "c", PF::RISCV_C);
+        checkIsa(isa, "v", PF::RISCV_V);
+        checkIsa(isa, "zba", PF::RISCV_ZBA);
+        checkIsa(isa, "zbb", PF::RISCV_ZBB);
+        checkIsa(isa, "zbc", PF::RISCV_ZBC);
+        checkIsa(isa, "zbs", PF::RISCV_ZBS);
+        checkIsa(isa, "zicond", PF::RISCV_ZICOND);
+        checkIsa(isa, "zfh", PF::RISCV_ZFH);
+        checkIsa(isa, "zfhmin", PF::RISCV_ZFHMIN);
+        checkIsa(isa, "zfa", PF::RISCV_ZFA);
+        checkIsa(isa, "zacas", PF::RISCV_ZACAS);
 #else
-        cout << "SKIP: /proc/cpuinfo cross-check needs Linux on x86" << endl;
+        cout << "SKIP: /proc/cpuinfo cross-check needs Linux on x86 or riscv64" << endl;
 #endif
     }
 
