@@ -170,14 +170,21 @@ public:
     static int64 times(void* buf);
 
     /**
-     * @brief sysinfo(2). 'buf' must hold 'struct sysinfo' of the host.
+     * @brief sysinfo(2). 'buf' receives the Linux struct sysinfo (112 bytes on
+     *    64-bit targets). Darwin has no sysinfo(2), so the fields come from
+     *    sysctl and getloadavg(3): uptime from kern.boottime, totalram from
+     *    hw.memsize, freeram from the free page count (vm.page_free_count, so
+     *    inactive and purgeable memory is not counted as free), procs from
+     *    kern.num_tasks (0 when absent), loads scaled by 65536 as on Linux, and
+     *    mem_unit 1. The shared, buffer and swap figures are 0.
      * @return 0, or -errno.
      */
     static int sysinfo(void* buf);
 
     /**
      * @brief Host CPU affinity mask (sched_getaffinity(2) for the calling
-     *    process). Linux only; other hosts return -ENOSYS.
+     *    process on Linux). Darwin has no affinity: the mask has a bit for each
+     *    CPU of hw.ncpu. Other hosts return -ENOSYS.
      * @return The number of mask bytes written, or -errno.
      */
     static int64 schedGetAffinity(void* buf, uint64 length);
@@ -219,8 +226,10 @@ public:
     //
 
     /**
-     * @brief getrandom(2): fill 'buf' with 'length' random bytes. Linux only;
-     *    other hosts return -ENOSYS.
+     * @brief getrandom(2): fill 'buf' with 'length' random bytes. Darwin fills
+     *    them with getentropy(3) in chunks of at most 256 bytes; GRND_NONBLOCK
+     *    and GRND_RANDOM (the Linux values) are accepted and change nothing
+     *    there. Other hosts return -ENOSYS.
      * @return The number of bytes written, or -errno.
      */
     static int64 getRandom(void* buf, uint64 length, uint flags);

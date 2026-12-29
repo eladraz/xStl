@@ -159,13 +159,16 @@ public:
         struct tms ticks;
         TESTS_ASSERT(cPosixProcess::times(&ticks) >= 0);
 
-#if defined(__linux__)
-        struct sysinfo info;
-        TESTS_ASSERT(cPosixProcess::sysinfo(&info) == 0);
-        TESTS_ASSERT(info.uptime >= 0);
-#else
-        TESTS_ASSERT(cPosixProcess::sysinfo(NULL) == -ENOSYS);
-#endif
+        // struct sysinfo in the Linux layout: uptime (i64 at 0), totalram (u64 at 32)
+        unsigned char info[112];
+        memset(info, 0, sizeof(info));
+        TESTS_ASSERT(cPosixProcess::sysinfo(info) == 0);
+        int64 uptime = 0;
+        uint64 totalRam = 0;
+        memcpy(&uptime, info, sizeof(uptime));
+        memcpy(&totalRam, info + 32, sizeof(totalRam));
+        TESTS_ASSERT(uptime > 0);
+        TESTS_ASSERT(totalRam > 0);
 
         TESTS_ASSERT(cPosixProcess::schedYield() == 0);
     }
@@ -174,13 +177,19 @@ public:
     {
         unsigned char mask[128];
         memset(mask, 0, sizeof(mask));
-#if defined(__linux__)
         int64 bytes = cPosixProcess::schedGetAffinity(mask, sizeof(mask));
         TESTS_ASSERT(bytes > 0);
-#else
-        TESTS_ASSERT(cPosixProcess::schedGetAffinity(mask, sizeof(mask)) ==
-                     -ENOSYS);
-#endif
+        TESTS_ASSERT(bytes <= (int64)sizeof(mask));
+        // at least one CPU is in the mask
+        int cpus = 0;
+        for (int64 i = 0; i < bytes; i++)
+        {
+            for (int bit = 0; bit < 8; bit++)
+            {
+                cpus += (mask[i] >> bit) & 1;
+            }
+        }
+        TESTS_ASSERT(cpus >= 1);
     }
 
         void test_monotonicSleep()
@@ -224,15 +233,29 @@ public:
 
         void test_random()
     {
-        unsigned char buffer[16];
-        memset(buffer, 0, sizeof(buffer));
-#if POSIX_TEST_UNIX && defined(__linux__)
-        TESTS_ASSERT(cPosixProcess::getRandom(buffer, sizeof(buffer), 0) ==
-                     (int64)sizeof(buffer));
-#elif POSIX_TEST_UNIX
-        TESTS_ASSERT(cPosixProcess::getRandom(buffer, sizeof(buffer), 0) ==
-                     -ENOSYS);
+#if POSIX_TEST_UNIX
+        // Lengths around the 256-byte chunks of getentropy; two draws differ
+        static const uint64 lengths[] = { 1, 255, 256, 257, 1000 };
+        unsigned char first[1000];
+        unsigned char second[1000];
+        for (uint i = 0; i < sizeof(lengths) / sizeof(lengths[0]); i++)
+        {
+            const uint64 n = lengths[i];
+            memset(first, 0, sizeof(first));
+            memset(second, 0, sizeof(second));
+            TESTS_ASSERT(cPosixProcess::getRandom(first, n, 0) == (int64)n);
+            TESTS_ASSERT(cPosixProcess::getRandom(second, n, 0) == (int64)n);
+            // 16 or more random bytes are equal with probability 2^-128
+            if (n >= 16)
+            {
+                TESTS_ASSERT(memcmp(first, second, (size_t)n) != 0);
+            }
+        }
+        // no bytes is 0, and flags outside the known set are -EINVAL
+        TESTS_ASSERT(cPosixProcess::getRandom(first, 0, 0) == 0);
+        TESTS_ASSERT(cPosixProcess::getRandom(first, 16, 0x80) == -EINVAL);
 #else
+        unsigned char buffer[16];
         TESTS_EXCEPTION(cPosixProcess::getRandom(buffer, sizeof(buffer), 0));
 #endif
     }

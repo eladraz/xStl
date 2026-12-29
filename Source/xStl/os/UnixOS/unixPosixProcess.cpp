@@ -45,6 +45,11 @@
 #include <unistd.h>
 #include <errno.h>
 #include <sched.h>
+#ifdef __APPLE__
+#include <stdlib.h>
+#include <sys/random.h>
+#include <sys/sysctl.h>
+#endif
 
 #include "xStl/types.h"
 #include "xStl/data/string.h"
@@ -63,6 +68,152 @@ static void copyUtsField(char* field, const char* source)
     strncpy(field, source, cPosixUtsName::FIELD_SIZE - 1);
     field[cPosixUtsName::FIELD_SIZE - 1] = 0;
 }
+
+#ifdef __APPLE__
+// The Linux flags of getrandom (the interface's values, not Darwin's)
+#define DARWIN_GRND_NONBLOCK (0x0001) // GRND_NONBLOCK
+#define DARWIN_GRND_RANDOM (0x0002)   // GRND_RANDOM
+
+// The Linux struct sysinfo (64-bit layout, 112 bytes), the record sysinfo fills
+struct cDarwinSysinfo
+{
+    int64 uptime;
+    uint64 loads[3];
+    uint64 totalram;
+    uint64 freeram;
+    uint64 sharedram;
+    uint64 bufferram;
+    uint64 totalswap;
+    uint64 freeswap;
+    uint16 procs;
+    uint64 totalhigh;
+    uint64 freehigh;
+    uint32 memUnit;
+};
+typedef char darwinSysinfoSizeCheck[(sizeof(cDarwinSysinfo) == 112) ? 1 : -1];
+
+// A numeric sysctl of 4 or 8 bytes. 0, or -errno.
+static int darwinSysctl(const char* name, uint64& value)
+{
+    uint64 raw = 0;
+    size_t size = sizeof(raw);
+    if (sysctlbyname(name, &raw, &size, NULL, 0) != 0)
+    {
+        return -errno;
+    }
+    if (size == sizeof(uint32))
+    {
+        uint32 small = 0;
+        memcpy(&small, &raw, sizeof(small));
+        value = small;
+    }
+    else
+    {
+        value = raw;
+    }
+    return 0;
+}
+
+// sysinfo for Darwin, as the Linux record. Darwin has no sysinfo(2): uptime is
+// the time since kern.boottime, totalram is hw.memsize, freeram counts only the
+// free pages (vm.page_free_count, so inactive and purgeable memory is not
+// free), procs is kern.num_tasks (0 when absent), and loads are scaled by 65536
+// as on Linux. The shared, buffer and swap figures are 0. 0 or -errno.
+static int darwinSysinfo(void* buf)
+{
+    cDarwinSysinfo out;
+    memset(&out, 0, sizeof(out));
+    struct timeval boot;
+    size_t size = sizeof(boot);
+    if (sysctlbyname("kern.boottime", &boot, &size, NULL, 0) != 0)
+    {
+        return -errno;
+    }
+    out.uptime = (int64)time(NULL) - (int64)boot.tv_sec;
+
+    uint64 pageSize = 0;
+    uint64 freePages = 0;
+    int status = darwinSysctl("hw.memsize", out.totalram);
+    if (status == 0)
+    {
+        status = darwinSysctl("hw.pagesize", pageSize);
+    }
+    if (status == 0)
+    {
+        status = darwinSysctl("vm.page_free_count", freePages);
+    }
+    if (status != 0)
+    {
+        return status;
+    }
+    out.freeram = freePages * pageSize;
+
+    uint64 tasks = 0;
+    if (darwinSysctl("kern.num_tasks", tasks) == 0)
+    {
+        out.procs = (uint16)tasks;
+    }
+    double average[3] = { 0.0, 0.0, 0.0 };
+    if (getloadavg(average, 3) == 3)
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            out.loads[i] = (uint64)(average[i] * 65536.0);
+        }
+    }
+    out.memUnit = 1;
+    memcpy(buf, &out, sizeof(out));
+    return 0;
+}
+
+// sched_getaffinity for Darwin: the mask has one bit for each CPU of hw.ncpu
+// (Darwin has no affinity). The bytes written are returned, or -errno.
+static int64 darwinSchedGetAffinity(void* buf, uint64 length)
+{
+    uint64 cpus = 0;
+    int status = darwinSysctl("hw.ncpu", cpus);
+    if (status != 0)
+    {
+        return status;
+    }
+    uint64 bytes = (cpus + 7) / 8;
+    if (bytes > length)
+    {
+        return -(int64)EINVAL;
+    }
+    unsigned char* mask = static_cast<unsigned char*>(buf);
+    memset(mask, 0, (size_t)bytes);
+    for (uint64 cpu = 0; cpu < cpus; cpu++)
+    {
+        mask[cpu / 8] = (unsigned char)(mask[cpu / 8] | (1u << (cpu % 8)));
+    }
+    return (int64)bytes;
+}
+
+// getrandom for Darwin: getentropy(3) takes at most 256 bytes per call, so the
+// request is filled in chunks. The flags are checked as on Linux; the blocking
+// choice changes nothing, as getentropy never blocks.
+static int64 darwinGetRandom(void* buf, uint64 length, uint flags)
+{
+    if ((flags & ~(uint)(DARWIN_GRND_NONBLOCK | DARWIN_GRND_RANDOM)) != 0)
+    {
+        return -(int64)EINVAL;
+    }
+    unsigned char* out = static_cast<unsigned char*>(buf);
+    uint64 done = 0;
+    while (done < length)
+    {
+        uint64 left = length - done;
+        size_t chunk = (left > 256) ? 256 : (size_t)left;
+        if (getentropy(out + done, chunk) != 0)
+        {
+            return -(int64)errno;
+        }
+        done += chunk;
+    }
+    return (int64)done;
+}
+#endif
 
 int64 cPosixProcess::getPid()
 {
@@ -203,6 +354,8 @@ int cPosixProcess::sysinfo(void* buf)
         return POSIX_RESULT_ERRNO();
     }
     return 0;
+#elif defined(__APPLE__)
+    return darwinSysinfo(buf);
 #else
     (void)buf;
     return -ENOSYS;
@@ -218,6 +371,8 @@ int64 cPosixProcess::schedGetAffinity(void* buf, uint64 length)
         return POSIX_RESULT_ERRNO();
     }
     return (int64)ret;
+#elif defined(__APPLE__)
+    return darwinSchedGetAffinity(buf, length);
 #else
     (void)buf;
     (void)length;
@@ -302,6 +457,8 @@ int64 cPosixProcess::getRandom(void* buf, uint64 length, uint flags)
         return POSIX_RESULT_ERRNO();
     }
     return (int64)ret;
+#elif defined(__APPLE__)
+    return darwinGetRandom(buf, length, flags);
 #else
     (void)buf;
     (void)length;
