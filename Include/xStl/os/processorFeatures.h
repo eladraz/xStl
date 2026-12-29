@@ -170,6 +170,8 @@ public:
         ARM64_SB,
         /** The speculative store bypass safe bit, PSTATE.SSBS (FEAT_SSBS). */
         ARM64_SSBS,
+        /** The alternate floating-point behaviour, FPCR.AH (FEAT_AFP). */
+        ARM64_AFP,
 
         /** The AArch32 Advanced SIMD (NEON) instructions. */
         ARM32_NEON,

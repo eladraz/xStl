@@ -93,6 +93,7 @@ const cFeatureInfo FEATURE_INFO[] = {
     { "arm64.rng", cProcessorFeatures::ARCH_ARM64 },
     { "arm64.sb", cProcessorFeatures::ARCH_ARM64 },
     { "arm64.ssbs", cProcessorFeatures::ARCH_ARM64 },
+    { "arm64.afp", cProcessorFeatures::ARCH_ARM64 },
 
     { "arm32.neon", cProcessorFeatures::ARCH_ARM32 },
     { "arm32.vfpv3", cProcessorFeatures::ARCH_ARM32 },

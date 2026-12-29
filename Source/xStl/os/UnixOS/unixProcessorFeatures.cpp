@@ -172,6 +172,9 @@
     #ifndef HWCAP2_BF16
         #define HWCAP2_BF16 (1UL << 14)
     #endif
+    #ifndef HWCAP2_AFP
+        #define HWCAP2_AFP (1UL << 20)
+    #endif
     #ifndef HWCAP2_RNG
         #define HWCAP2_RNG (1UL << 16)
     #endif
@@ -408,6 +411,7 @@ void detectArm64Linux(cProcessorDetection& d)
     setBitIf(d, cProcessorFeatures::ARM64_I8MM, hwcap2, HWCAP2_I8MM);
     setBitIf(d, cProcessorFeatures::ARM64_BF16, hwcap2, HWCAP2_BF16);
     setBitIf(d, cProcessorFeatures::ARM64_RNG, hwcap2, HWCAP2_RNG);
+    setBitIf(d, cProcessorFeatures::ARM64_AFP, hwcap2, HWCAP2_AFP);
     setBitIf(d, cProcessorFeatures::ARM64_BTI, hwcap2, HWCAP2_BTI);
     setBitIf(d, cProcessorFeatures::ARM64_MTE, hwcap2, HWCAP2_MTE);
     setBitIf(d, cProcessorFeatures::ARM64_SME, hwcap2, HWCAP2_SME, 519);
@@ -473,6 +477,7 @@ void detectArm64Apple(cProcessorDetection& d)
     setSysctlIf(d, cProcessorFeatures::ARM64_DIT, "hw.optional.arm.FEAT_DIT");
     setSysctlIf(d, cProcessorFeatures::ARM64_SB, "hw.optional.arm.FEAT_SB");
     setSysctlIf(d, cProcessorFeatures::ARM64_SSBS, "hw.optional.arm.FEAT_SSBS");
+    setSysctlIf(d, cProcessorFeatures::ARM64_AFP, "hw.optional.arm.FEAT_AFP");
     setSysctlIf(d, cProcessorFeatures::ARM64_BTI, "hw.optional.arm.FEAT_BTI");
     setSysctlIf(d, cProcessorFeatures::ARM64_PAUTH, "hw.optional.arm.FEAT_PAuth");
     setSysctlIf(d, cProcessorFeatures::ARM64_DCPOP, "hw.optional.arm.FEAT_DPB");
