@@ -173,8 +173,12 @@ public:
      * @details Data writes do not keep the instruction cache coherent on every
      *    CPU, so the range must be flushed after it is written and before it
      *    runs. Apple uses sys_icache_invalidate(); other GCC and clang builds
-     *    for arm and aarch64 use __builtin___clear_cache(); Windows calls
-     *    FlushInstructionCache(); x86 needs nothing and does nothing.
+     *    for arm and aarch64 use __builtin___clear_cache(); Linux riscv calls
+     *    the riscv_flush_icache system call, which flushes every hart (a
+     *    fence.i on the writing hart does not, and the clang builtin does
+     *    nothing there);
+     *    Windows calls FlushInstructionCache(); x86 needs nothing and does
+     *    nothing.
      *
      * @param start The first byte of the range.
      * @param length The length of the range in bytes.
