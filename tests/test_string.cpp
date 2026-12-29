@@ -197,6 +197,91 @@ public:
         }
     }
 
+    /** @brief Read empty strings without allocation and isolate every writable buffer. */
+    void test_empty_storage()
+    {
+        const cString empty;
+        const cString copy(empty);
+        TESTS_ASSERT(empty.m_buffer == NULL && copy.m_buffer == NULL);
+        TESTS_ASSERT_EQUAL(copy[0], 0);
+        TESTS_ASSERT_EQUAL(copy.getBuffer()[0], 0);
+        TESTS_ASSERT_EQUAL(copy.getASCIIstring()[0], 0);
+        TESTS_ASSERT_EQUAL(copy.getUnicodeString()[0], 0);
+        TESTS_ASSERT(empty == copy && copy == "");
+        TESTS_ASSERT(empty.m_buffer == NULL && copy.m_buffer == NULL);
+        cString a(empty), b(copy);
+        a.rearrangeStringVector();
+        a += b;
+        TESTS_ASSERT(a.m_buffer == NULL);
+        character* first = a.getBuffer(4);
+        character* second = b.getBuffer(4);
+        TESTS_ASSERT(first != second);
+        first[0] = XSTL_CHAR('x');
+        first[1] = 0;
+        first[2] = XSTL_CHAR('y');
+        first[3] = 0;
+        a.rearrangeStringVector();
+        TESTS_ASSERT_EQUAL(a, "x");
+        TESTS_ASSERT_EQUAL(second[0], 0);
+        TESTS_ASSERT_EQUAL(copy[0], 0);
+        b += a;
+        TESTS_ASSERT_EQUAL(b, "x");
+        b = empty;
+        TESTS_ASSERT(b.m_buffer == NULL);
+        b[0] = 0;
+        TESTS_ASSERT(b.m_buffer != NULL);
+        b = empty;
+        b += XSTL_CHAR('b');
+        TESTS_ASSERT_EQUAL(b, "b");
+        a = empty;
+        a += b;
+        TESTS_ASSERT_EQUAL(a, b);
+        const cString paged(XSTL_STRING(""), 17);
+        TESTS_ASSERT(paged.m_buffer != NULL);
+        TESTS_ASSERT_EQUAL(paged.m_buffer->getPageSize(), 17);
+        TESTS_ASSERT_EQUAL(cString::pad(empty, 3), "   ");
+    }
+
+    /** @brief Self-append must copy a terminated source even when the array grows. */
+    void test_self_append()
+    {
+        cString value;
+        value += value;
+        TESTS_ASSERT_EQUAL(value.length(), 0);
+        TESTS_ASSERT_EQUAL(value.getBuffer()[0], 0);
+        value = XSTL_STRING("x");
+        value += value;
+        TESTS_ASSERT_EQUAL(value, "xx");
+        TESTS_ASSERT_EQUAL(value.length(), 2);
+        TESTS_ASSERT_EQUAL(value.getBuffer()[2], 0);
+        cString text(XSTL_STRING("0123456789abcdef"), 1);
+        text.concat(text);
+        TESTS_ASSERT_EQUAL(text, "0123456789abcdef0123456789abcdef");
+        TESTS_ASSERT_EQUAL(text.length(), 32);
+        TESTS_ASSERT_EQUAL(text.getBuffer()[32], 0);
+
+        // A raw write ends at the first NUL after rearrangeStringVector.
+        character* buffer = value.getBuffer(4);
+        buffer[0] = XSTL_CHAR('a');
+        buffer[1] = 0;
+        buffer[2] = XSTL_CHAR('b');
+        buffer[3] = 0;
+        value.rearrangeStringVector();
+        value += value;
+        TESTS_ASSERT_EQUAL(value, "aa");
+        TESTS_ASSERT_EQUAL(value.length(), 2);
+        TESTS_ASSERT_EQUAL(value.getBuffer()[2], 0);
+        #ifdef XSTL_UNICODE
+        cString wide((character)0x05d0);
+        wide += (character)0x03b2;
+        wide += wide;
+        TESTS_ASSERT_EQUAL(wide.length(), 4);
+        TESTS_ASSERT_EQUAL(wide[2], (character)0x05d0);
+        TESTS_ASSERT_EQUAL(wide[3], (character)0x03b2);
+        TESTS_ASSERT_EQUAL(wide[4], 0);
+        #endif
+    }
+
     void test_string_buffers()
     {
         const cString input("cat");
@@ -393,6 +478,8 @@ public:
         test_operator_LZ();
         test_find();
         test_split();
+        test_empty_storage();
+        test_self_append();
         test_string_buffers();
         test_left();
         test_trim();

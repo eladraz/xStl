@@ -64,10 +64,10 @@ cString::cString(const character* string /* = NULL*/,
     m_buffer(NULL),
     m_stringLength(0)
 {
-    if (string == NULL)
+    if (string == NULL || *string == 0)
     {
-        // Creates an empty string
-        createEmptyString(optMem);
+        // A null buffer encodes the default page size only.
+        if (optMem != DefaultStringPage) createEmptyString(optMem);
     } else
     {
         // Construct a string and copy data
@@ -87,10 +87,10 @@ cString::cString(const char* string,
     m_buffer(NULL),
     m_stringLength(0)
 {
-    if (string == NULL)
+    if (string == NULL || *string == 0)
     {
-        // Creates an empty string
-        createEmptyString(optMem);
+        // A null buffer encodes the default page size only.
+        if (optMem != DefaultStringPage) createEmptyString(optMem);
     } else
     {
         // Construct a string and copy data
@@ -264,7 +264,8 @@ cString::cString(const cString& other) :
     m_stringLength(0)
 {
     // Copy the string
-    m_buffer = new cSArray<character>(*(other.m_buffer));
+    if (other.m_buffer != NULL)
+        m_buffer = new cSArray<character>(*(other.m_buffer));
     // Copy the string length
     m_stringLength = other.m_stringLength;
 }
@@ -284,8 +285,7 @@ void cString::createEmptyString(uint optMem)
 cString::~cString()
 {
     // Assertion for the usage in the cString object
-    ASSERT(m_buffer != NULL);
-    ASSERT(cChar::getStrlen(m_buffer->getBuffer()) == m_stringLength);
+    ASSERT(cChar::getStrlen(static_cast<const cString&>(*this).getBuffer()) == m_stringLength);
 
     // Destroy the memory allocated.
     delete m_buffer;
@@ -294,9 +294,9 @@ cString::~cString()
 uint cString::length() const
 {
     // Do some assertion
-    ASSERT_MSG((*m_buffer)[m_stringLength] == cChar::getNullCharacter(),
+    ASSERT_MSG(getBuffer()[m_stringLength] == cChar::getNullCharacter(),
                XSTL_STRING("cString: Null-terminating character couldn't be found."));
-    ASSERT_MSG(cChar::getStrlen(m_buffer->getBuffer()) == m_stringLength,
+    ASSERT_MSG(cChar::getStrlen(getBuffer()) == m_stringLength,
                XSTL_STRING("cString: String length is invalid"));
 
     // Return the cached value of the string length
@@ -337,8 +337,6 @@ cString cString::left(int size) const
     }
 
     /* Copy the array */
-    ASSERT(ret.m_buffer != NULL);
-    delete ret.m_buffer;
     ret.m_buffer = new cSArray<character>(m_buffer->getBuffer(), size + 1, m_buffer->getPageSize());
     (*ret.m_buffer)[size] = 0;
     ret.rearrangeStringVector();
@@ -366,6 +364,16 @@ cString cString::right(int size) const
 
 void cString::concat(const cString& other)
 {
+    if (other.m_stringLength == 0) return;
+    if (this == &other)
+    {
+        // Resizing the destination discards its terminator. Preserve the
+        // source, including its terminator, before changing either size.
+        const cString source(other);
+        concat(source);
+        return;
+    }
+    if (m_buffer == NULL) createEmptyString(DefaultStringPage);
     // Delete all unnecessary output, including NULL terminating character.
     m_buffer->changeSize(length());
 
@@ -380,7 +388,7 @@ void cString::concat(const cString& other)
 cString::CompareType cString::compare(const character* other) const
 {
     // Compare string
-    int ret = cChar::strcmp(m_buffer->getBuffer(), other);
+    int ret = cChar::strcmp(getBuffer(), other);
 
     // Translate comparing.
     if (ret < 0)
@@ -399,7 +407,7 @@ cString::CompareType cString::compare(const cString& other) const
 cString::CompareType cString::icompare(const character* other) const
 {
     // Compare string
-    int ret = cChar::stricmp(m_buffer->getBuffer(), other);
+    int ret = cChar::stricmp(getBuffer(), other);
 
     // Translate comparing.
     if (ret < 0)
@@ -671,6 +679,7 @@ cList<cString> cString::split(const cString& divider) const
 
 character* cString::getBuffer(const uint lockSize /* = 0*/)
 {
+    if (m_buffer == NULL) createEmptyString(DefaultStringPage);
     if (lockSize <= m_buffer->getSize())
     {
         return m_buffer->getBuffer();
@@ -684,11 +693,14 @@ character* cString::getBuffer(const uint lockSize /* = 0*/)
 
 const character* cString::getBuffer() const
 {
-    return m_buffer->getBuffer();
+    // Immutable storage also serves const readers during static initialization.
+    static const character empty[1] = { 0 };
+    return m_buffer == NULL ? empty : m_buffer->getBuffer();
 }
 
 void cString::rearrangeStringVector()
 {
+    if (m_buffer == NULL) return;
     // Calculate the length of the new string.
     m_stringLength = cChar::getStrlen(m_buffer->getBuffer());
     // Delete all unnecessary space
@@ -714,7 +726,8 @@ cString cString::pad(const cString& object,
     if (size >= number || padding == cChar::getNullCharacter())
         return object;
 
-    cString result(SizedBuffer, number, object.m_buffer->getPageSize());
+    cString result(SizedBuffer, number, object.m_buffer == NULL ?
+                   (uint)DefaultStringPage : object.m_buffer->getPageSize());
     character* dest = result.getBuffer();
     cOS::memcpy(dest, object.getBuffer(), size * sizeof(character));
     for (uint i = size; i < number; ++i)
@@ -726,9 +739,12 @@ cString & cString::operator = (const cString& other)
 {
     if (this != &other)
     {
-        /* Copy the string */
+        // Copy first so an allocation failure leaves this object intact.
+        cSArray<character>* next = other.m_buffer == NULL ? NULL :
+                                   new cSArray<character>(*other.m_buffer);
         delete m_buffer;
-        m_buffer = new cSArray<character>(*other.m_buffer);
+        m_buffer = next;
+        m_stringLength = other.m_stringLength;
         rearrangeStringVector();
     }
     return *this;
@@ -777,6 +793,7 @@ cString & cString::operator += (const character ch)
         return *this;
     }
 
+    if (m_buffer == NULL) createEmptyString(DefaultStringPage);
     // Fast insert character
     m_buffer->changeSize(m_buffer->getSize() + 1, true);
     (*m_buffer)[m_buffer->getSize() - 1] = cChar::getNullCharacter();
@@ -815,6 +832,7 @@ cString cString::operator + (const character ch) const
 
 character& cString::operator[] (const int index)
 {
+    if (m_buffer == NULL) createEmptyString(DefaultStringPage);
     ASSERT(index >= 0);
     ASSERT(index <= (int)m_buffer->getSize());
     return (*m_buffer)[index];
@@ -822,6 +840,11 @@ character& cString::operator[] (const int index)
 
 character cString::operator [] (const int index) const
 {
+    if (m_buffer == NULL)
+    {
+        if (index != 0) XSTL_THROW(cException, EXCEPTION_OUT_OF_RANGE);
+        return cChar::getNullCharacter();
+    }
     ASSERT(index >= 0);
     ASSERT(index <= (int)m_buffer->getSize());
     return (*m_buffer)[index];

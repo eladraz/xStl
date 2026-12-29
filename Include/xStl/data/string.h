@@ -741,7 +741,8 @@ private:
     void createEmptyString(uint optMem);
 
     /**
-     * @brief The array of character for the string
+     * @brief Owned array including the terminator, or NULL for a default-page empty string.
+     * Const access uses an immutable terminator. Writable access materializes private storage.
      */
     cSArray<character>* m_buffer;
 
