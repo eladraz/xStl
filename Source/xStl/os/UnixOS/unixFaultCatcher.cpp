@@ -93,8 +93,8 @@ void createAltKey()
 }
 
 // The program counter from the signal context: REG_RIP on Linux x86-64,
-// uc_mcontext.pc on Linux arm64, and the Darwin __ss state (uc_mcontext is a
-// pointer there). Other CPUs give 0.
+// uc_mcontext.pc on Linux arm64, gregs[REG_PC] on Linux RISC-V, and the Darwin
+// __ss state (uc_mcontext is a pointer there). Other CPUs give 0.
 uint64 readPc(const void* context)
 {
     if (context == NULL)
@@ -106,6 +106,8 @@ uint64 readPc(const void* context)
     return (uint64)uc->uc_mcontext.gregs[REG_RIP];
 #elif defined(__linux__) && defined(__aarch64__)
     return (uint64)uc->uc_mcontext.pc;
+#elif defined(__linux__) && defined(__riscv)
+    return (uint64)uc->uc_mcontext.__gregs[REG_PC];
 #elif defined(__APPLE__) && defined(__x86_64__)
     return (uint64)uc->uc_mcontext->__ss.__rip;
 #elif defined(__APPLE__) && defined(__aarch64__)
