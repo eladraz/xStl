@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -55,6 +55,9 @@
 #ifdef __linux__
 #include <sys/vfs.h>
 #endif
+#ifdef __APPLE__
+#include <sys/mount.h>
+#endif
 #endif
 
 #include "xStl/types.h"
@@ -93,16 +96,19 @@ static void createFile(const char* name, uint size)
     TESTS_ASSERT(close(fd) == 0);
 }
 
-// Counts the entries of a directory through getdents64, returning -1 on error
-static int countDirEntries(int64 fd, bool& hasDot, bool& hasDotDot,
+// Lists a directory through getdents64 in pieces of 'bufSize' bytes. Counts the
+// records and marks the names the test created, plus '.' and '..'. Each record
+// is 8-byte aligned and d_off never decreases. Returns -1 on error.
+static int countDirEntries(int64 fd, uint64 bufSize, bool& hasDot, bool& hasDotDot,
                            bool& hasA, bool& hasB)
 {
     char buf[1024];
     int count = 0;
+    int64 lastOffset = 0;
     hasDot = hasDotDot = hasA = hasB = false;
     for (;;)
     {
-        int64 got = cPosixPath::getdents64(fd, buf, sizeof(buf));
+        int64 got = cPosixPath::getdents64(fd, buf, bufSize);
         if (got < 0)
         {
             return -1;
@@ -117,6 +123,13 @@ static int countDirEntries(int64 fd, bool& hasDot, bool& hasDotDot,
             // struct linux_dirent64: u64 ino, i64 off, u16 reclen, u8 type, name
             const unsigned char* rec = (const unsigned char*)buf + off;
             unsigned short reclen = (unsigned short)(rec[16] | (rec[17] << 8));
+            int64 next = 0;
+            memcpy(&next, rec + 8, sizeof(next));
+            if (reclen == 0 || reclen % 8 != 0 || off + reclen > (uint64)got || next < lastOffset)
+            {
+                return -1;
+            }
+            lastOffset = next;
             const char* name = (const char*)(rec + 19);
             if (strcmp(name, ".") == 0) hasDot = true;
             else if (strcmp(name, "..") == 0) hasDotDot = true;
@@ -260,18 +273,28 @@ public:
         createFile("pp_list/a.txt", 0);
         TESTS_ASSERT(cPosixPath::symlinkAt("a.txt", POSIX_PATH_TEST_CWD, "pp_list/link") == 0);
 
-#if defined(__linux__)
-        int dirfd = open("pp_list", O_RDONLY | O_DIRECTORY);
+        int dirfd = open("pp_list", O_RDONLY);
         TESTS_ASSERT(dirfd >= 0);
+        // 64 bytes holds two or three records, so the listing comes in several pieces
         bool hasDot, hasDotDot, hasA, hasB;
-        int count = countDirEntries(dirfd, hasDot, hasDotDot, hasA, hasB);
+        int count = countDirEntries(dirfd, 64, hasDot, hasDotDot, hasA, hasB);
         TESTS_ASSERT(count == 4);
         TESTS_ASSERT(hasDot && hasDotDot && hasA && hasB);
-        TESTS_ASSERT(close(dirfd) == 0);
-#else
+        // the end of the listing is 0, and it stays 0
         char buf[64];
-        TESTS_ASSERT(cPosixPath::getdents64(0, buf, sizeof(buf)) == -ENOSYS);
-#endif
+        TESTS_ASSERT(cPosixPath::getdents64(dirfd, buf, sizeof(buf)) == 0);
+        TESTS_ASSERT(cPosixPath::getdents64(dirfd, buf, sizeof(buf)) == 0);
+        TESTS_ASSERT(close(dirfd) == 0);
+
+        // a buffer too small for one record is -EINVAL; a regular file is -ENOTDIR
+        dirfd = open("pp_list", O_RDONLY);
+        TESTS_ASSERT(dirfd >= 0);
+        TESTS_ASSERT(cPosixPath::getdents64(dirfd, buf, 8) == -EINVAL);
+        TESTS_ASSERT(close(dirfd) == 0);
+        int filefd = open("pp_list/a.txt", O_RDONLY);
+        TESTS_ASSERT(filefd >= 0);
+        TESTS_ASSERT(cPosixPath::getdents64(filefd, buf, sizeof(buf)) == -ENOTDIR);
+        TESTS_ASSERT(close(filefd) == 0);
 
         TESTS_ASSERT(cPosixPath::unlinkAt(POSIX_PATH_TEST_CWD, "pp_list/link", 0) == 0);
         TESTS_ASSERT(cPosixPath::unlinkAt(POSIX_PATH_TEST_CWD, "pp_list/a.txt", 0) == 0);
@@ -306,38 +329,44 @@ public:
 #endif
     }
 
-    // statfs and fstatfs fill the kernel's 120-byte record; f_type and f_bsize
-    // are compared with the libc struct statfs of this host
+    // statfs and fstatfs fill the 120-byte record in the Linux layout on every
+    // host. The block size, block count, fsid, name length and flags are compared
+    // with the libc struct statfs, and fstatfs of the same directory with statfs.
     void test_statfs()
     {
-#if POSIX_PATH_TEST_UNIX && !defined(__linux__)
-        // The raw Linux statfs is not available on other UNIX systems
+#if POSIX_PATH_TEST_UNIX
         unsigned char raw[POSIX_PATH_TEST_STATFS_BYTES];
-        TESTS_ASSERT(cPosixPath::statfs(".", raw) == -ENOSYS);
-        TESTS_ASSERT(cPosixPath::fstatfs(0, raw) == -ENOSYS);
-#elif POSIX_PATH_TEST_UNIX
-        unsigned char raw[POSIX_PATH_TEST_STATFS_BYTES];
+        unsigned char viaFd[POSIX_PATH_TEST_STATFS_BYTES];
         struct statfs host;
         memset(&host, 0, sizeof(host));
         TESTS_ASSERT(::statfs(".", &host) == 0);
 
-        // f_type is the first long, f_bsize the second
+        // f_bsize is at 8, f_blocks at 16, f_fsid at 56 (8 bytes)
         memset(raw, 0, sizeof(raw));
         TESTS_ASSERT(cPosixPath::statfs(".", raw) == 0);
-        int64 rawType = 0;
         int64 rawBsize = 0;
-        memcpy(&rawType, raw, sizeof(rawType));
-        memcpy(&rawBsize, raw + sizeof(int64), sizeof(rawBsize));
-        TESTS_ASSERT(rawType == (int64)host.f_type);
-        TESTS_ASSERT(rawBsize == (int64)host.f_bsize);
+        uint64 rawBlocks = 0;
+        memcpy(&rawBsize, raw + 8, sizeof(rawBsize));
+        memcpy(&rawBlocks, raw + 16, sizeof(rawBlocks));
         TESTS_ASSERT(rawBsize > 0);
+        TESTS_ASSERT(rawBsize == (int64)host.f_bsize);
+        TESTS_ASSERT(rawBlocks == (uint64)host.f_blocks);
+        TESTS_ASSERT(memcmp(raw + 56, &host.f_fsid, 8) == 0);
+#if defined(__linux__)
+        int64 rawType = 0;
+        memcpy(&rawType, raw, sizeof(rawType));
+        TESTS_ASSERT(rawType == (int64)host.f_type);
+#endif
 
+        // The free counts can move between two calls, so they are not compared
         int fd = open(".", O_RDONLY);
         TESTS_ASSERT(fd >= 0);
-        memset(raw, 0, sizeof(raw));
-        TESTS_ASSERT(cPosixPath::fstatfs(fd, raw) == 0);
-        memcpy(&rawType, raw, sizeof(rawType));
-        TESTS_ASSERT(rawType == (int64)host.f_type);
+        memset(viaFd, 0, sizeof(viaFd));
+        TESTS_ASSERT(cPosixPath::fstatfs(fd, viaFd) == 0);
+        TESTS_ASSERT(memcmp(viaFd + 8, raw + 8, 8) == 0);
+        TESTS_ASSERT(memcmp(viaFd + 16, raw + 16, 8) == 0);
+        TESTS_ASSERT(memcmp(viaFd + 56, raw + 56, 8) == 0);
+        TESTS_ASSERT(memcmp(viaFd + 64, raw + 64, 24) == 0);
         TESTS_ASSERT(close(fd) == 0);
 
         TESTS_ASSERT(cPosixPath::statfs("pp_no_such_statfs", raw) == -ENOENT);
@@ -353,7 +382,7 @@ public:
     // symlink itself, following it is ENOENT; AT_EMPTY_PATH works on a descriptor
     void test_fchownAt()
     {
-#if POSIX_PATH_TEST_UNIX && defined(__linux__)
+#if POSIX_PATH_TEST_UNIX
         int64 uid = (int64)getuid();
         int64 gid = (int64)getgid();
         createFile("pp_owned", 1);
@@ -379,9 +408,6 @@ public:
                                           POSIX_PATH_TEST_SYMLINK_NOFOLLOW) == 0);
         TESTS_ASSERT(cPosixPath::fchownAt(POSIX_PATH_TEST_CWD, "pp_dangling", uid, gid, 0) == -ENOENT);
         TESTS_ASSERT(cPosixPath::unlinkAt(POSIX_PATH_TEST_CWD, "pp_dangling", 0) == 0);
-#elif POSIX_PATH_TEST_UNIX
-        // The Linux-only *at() owner change reports ENOSYS on other UNIX systems
-        TESTS_ASSERT(cPosixPath::fchownAt(POSIX_PATH_TEST_CWD, ".", -1, -1, 0) == -ENOSYS);
 #else
         TESTS_EXCEPTION(cPosixPath::fchownAt(POSIX_PATH_TEST_CWD, ".", -1, -1, 0));
 #endif

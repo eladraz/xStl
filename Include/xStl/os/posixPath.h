@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -175,7 +175,8 @@ public:
     /**
      * fchownat(2). 'uid' and 'gid' are host ids; -1 leaves that id unchanged.
      * 'flags' carries the Linux AT_* values (AT_SYMLINK_NOFOLLOW 0x100,
-     * AT_EMPTY_PATH 0x1000). @return 0 or -errno.
+     * AT_EMPTY_PATH 0x1000). Darwin has no AT_EMPTY_PATH: with it and an empty
+     * path, fchown(2) changes dirfd itself. @return 0 or -errno.
      */
     static int64 fchownAt(int64 dirfd, const char* path, int64 uid, int64 gid,
                           int flags);
@@ -183,13 +184,19 @@ public:
     /**
      * getdents64(2) through the raw system call. Fills buf with kernel
      * linux_dirent64 records. @return bytes written (0 at end) or -errno.
+     * On Darwin the same records are built from readdir(3): d_off is the
+     * 1-based index of the entry in the listing (telldir(3) values do not
+     * identify entries there), and the file offset of fd holds the number of
+     * entries already returned.
      */
     static int64 getdents64(int64 fd, void* buf, uint64 len);
 
     /**
      * statfs(2) through the raw system call, so buf receives the kernel's
      * struct statfs (120 bytes on 64-bit targets, the guest layout). buf must
-     * point to 120 writable bytes. @return 0 or -errno.
+     * point to 120 writable bytes. @return 0 or -errno. On Darwin buf receives
+     * the same layout, filled from statfs(2): f_type is 0, f_namelen is 255,
+     * and f_flags carries only ST_RDONLY (1) and ST_NOSUID (2).
      */
     static int64 statfs(const char* path, void* buf);
 

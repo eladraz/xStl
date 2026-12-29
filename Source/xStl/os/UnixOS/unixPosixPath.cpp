@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2008-2016, Integrity Project Ltd. All rights reserved.
+ * Copyright (c) 2008-2026, Integrity Project Ltd. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -46,6 +46,10 @@
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef __APPLE__
+#include <dirent.h>
+#include <sys/mount.h>
+#endif
 
 #include "xStl/types.h"
 #include "xStl/except/exception.h"
@@ -88,6 +92,166 @@ static int64 posixResult(long ret)
     }
     return (int64)ret;
 }
+
+#ifdef __APPLE__
+// Darwin has no AT_EMPTY_PATH: with that flag and an empty path, fchownAt
+// changes the object that dirfd names (the Linux value of the interface)
+#define DARWIN_AT_EMPTY_PATH (0x1000)
+
+// The Linux struct statfs (64-bit layout, 120 bytes), the record statfs fills
+struct cDarwinLinuxStatfs
+{
+    int64 type;
+    int64 bsize;
+    uint64 blocks;
+    uint64 bfree;
+    uint64 bavail;
+    uint64 files;
+    uint64 ffree;
+    int32 fsid[2];
+    int64 namelen;
+    int64 frsize;
+    int64 flags;
+    int64 spare[4];
+};
+typedef char darwinStatfsSizeCheck[(sizeof(cDarwinLinuxStatfs) == 120) ? 1 : -1];
+
+// Fills the Linux layout from a Darwin statfs. Darwin has no Linux file system
+// magic (type is 0) and no name length field (255 is the Darwin NAME_MAX). The
+// flags are mapped: MNT_RDONLY and MNT_NOSUID become ST_RDONLY (1) and ST_NOSUID (2).
+static void darwinToLinuxStatfs(const struct statfs& host, void* buf)
+{
+    cDarwinLinuxStatfs out;
+    memset(&out, 0, sizeof(out));
+    out.bsize = (int64)host.f_bsize;
+    out.blocks = (uint64)host.f_blocks;
+    out.bfree = (uint64)host.f_bfree;
+    out.bavail = (uint64)host.f_bavail;
+    out.files = (uint64)host.f_files;
+    out.ffree = (uint64)host.f_ffree;
+    out.fsid[0] = host.f_fsid.val[0];
+    out.fsid[1] = host.f_fsid.val[1];
+    out.namelen = 255;
+    out.frsize = (int64)host.f_bsize;
+    if ((host.f_flags & MNT_RDONLY) != 0)
+    {
+        out.flags |= 1;
+    }
+    if ((host.f_flags & MNT_NOSUID) != 0)
+    {
+        out.flags |= 2;
+    }
+    memcpy(buf, &out, sizeof(out));
+}
+
+// getdents64 on Darwin, producing the Linux linux_dirent64 records: u64 d_ino,
+// i64 d_off, u16 d_reclen, u8 d_type, then the NUL terminated name, each record
+// padded to 8 bytes. The telldir(3) values do not identify an entry on Darwin
+// (they restart within one listing), so d_off is the 1-based index of the entry
+// in the listing, which is the cookie of the entry after it, as on Linux. The
+// file offset of fd holds the number of entries already returned (0 for a new
+// directory): a later call reads the directory again and skips that many. This
+// makes a listing read in pieces quadratic in the number of entries.
+#define DARWIN_DIRENT64_NAME (19) // offsetof(linux_dirent64, d_name)
+
+static int64 darwinGetdents64(int64 fd, void* buf, uint64 len)
+{
+    struct stat st;
+    if (fstat((int)fd, &st) != 0)
+    {
+        return -(int64)errno;
+    }
+    if (!S_ISDIR(st.st_mode))
+    {
+        return -(int64)ENOTDIR;
+    }
+    off_t resume = lseek((int)fd, 0, SEEK_CUR);
+    if (resume < 0)
+    {
+        return -(int64)errno;
+    }
+
+    // The stream reads through a duplicate, which shares the file offset
+    int dupFd = dup((int)fd);
+    if (dupFd < 0)
+    {
+        return -(int64)errno;
+    }
+    DIR* dir = fdopendir(dupFd);
+    if (dir == NULL)
+    {
+        int error = errno;
+        close(dupFd);
+        return -(int64)error;
+    }
+    rewinddir(dir);
+
+    // Skip the entries that earlier calls returned
+    uint64 index = 0;
+    while (index < (uint64)resume)
+    {
+        errno = 0;
+        if (readdir(dir) == NULL)
+        {
+            int error = errno;
+            closedir(dir);
+            return -(int64)error;
+        }
+        index++;
+    }
+
+    unsigned char* out = static_cast<unsigned char*>(buf);
+    uint64 used = 0;
+    int readError = 0;
+    for (;;)
+    {
+        errno = 0;
+        struct dirent* entry = readdir(dir);
+        if (entry == NULL)
+        {
+            readError = errno;
+            break;
+        }
+        uint64 nameLength = strlen(entry->d_name);
+        uint64 reclen = (DARWIN_DIRENT64_NAME + nameLength + 1 + 7) & ~(uint64)7;
+        if (reclen > len - used)
+        {
+            // Nothing fits: the buffer is too small for the next record
+            if (used == 0)
+            {
+                readError = EINVAL;
+            }
+            break;
+        }
+        uint64 ino = (uint64)entry->d_ino;
+        int64 off = (int64)(index + 1);
+        uint16 recordLength = (uint16)reclen;
+        unsigned char* rec = out + used;
+        memset(rec, 0, (size_t)reclen);
+        memcpy(rec, &ino, sizeof(ino));
+        memcpy(rec + 8, &off, sizeof(off));
+        memcpy(rec + 16, &recordLength, sizeof(recordLength));
+        rec[18] = entry->d_type;
+        memcpy(rec + DARWIN_DIRENT64_NAME, entry->d_name, (size_t)nameLength + 1);
+        used += reclen;
+        index++;
+    }
+    if (readError != 0 && used == 0)
+    {
+        closedir(dir);
+        return -(int64)readError;
+    }
+    // index entries are now behind the descriptor, so the next call resumes there
+    if (lseek((int)fd, (off_t)index, SEEK_SET) == (off_t)-1)
+    {
+        int error = errno;
+        closedir(dir);
+        return -(int64)error;
+    }
+    closedir(dir);
+    return (int64)used;
+}
+#endif
 
 int64 cPosixPath::fstatAt(int64 dirfd, const char* path, int flags,
                           cPosixStat& stat)
@@ -250,8 +414,15 @@ int64 cPosixPath::fchownAt(int64 dirfd, const char* path, int64 uid, int64 gid,
 #ifdef __linux__
     // -1 converts to (uid_t)-1 and (gid_t)-1, which the kernel reads as "unchanged"
     return posixResult(fchownat(hostDirFd(dirfd), path, (uid_t)uid, (gid_t)gid, flags));
+#elif defined(__APPLE__)
+    // -1 converts to (uid_t)-1 and (gid_t)-1, as on Linux
+    if ((flags & DARWIN_AT_EMPTY_PATH) != 0 && path != NULL && path[0] == '\0')
+    {
+        return posixResult(fchown(hostDirFd(dirfd), (uid_t)uid, (gid_t)gid));
+    }
+    return posixResult(fchownat(hostDirFd(dirfd), path, (uid_t)uid, (gid_t)gid,
+                                hostAtFlags(flags, 0)));
 #else
-    // AT_EMPTY_PATH has no host equivalent here, so the call is Linux-only
     (void)dirfd; (void)path; (void)uid; (void)gid; (void)flags;
     return -(int64)ENOSYS;
 #endif
@@ -262,6 +433,8 @@ int64 cPosixPath::getdents64(int64 fd, void* buf, uint64 len)
     // Raw call: glibc only gained a wrapper in 2.30 and the records are the kernel's
 #ifdef __linux__
     return posixResult(syscall(SYS_getdents64, (int)fd, buf, (size_t)len));
+#elif defined(__APPLE__)
+    return darwinGetdents64(fd, buf, len);
 #else
     (void)fd; (void)buf; (void)len;
     return -(int64)ENOSYS;
@@ -273,6 +446,14 @@ int64 cPosixPath::statfs(const char* path, void* buf)
     // The raw call: the kernel's struct statfs is the guest layout (120 bytes)
 #ifdef __linux__
     return posixResult(syscall(SYS_statfs, path, buf));
+#elif defined(__APPLE__)
+    struct statfs host;
+    if (::statfs(path, &host) != 0)
+    {
+        return -(int64)errno;
+    }
+    darwinToLinuxStatfs(host, buf);
+    return 0;
 #else
     (void)path; (void)buf;
     return -(int64)ENOSYS;
@@ -283,6 +464,14 @@ int64 cPosixPath::fstatfs(int64 fd, void* buf)
 {
 #ifdef __linux__
     return posixResult(syscall(SYS_fstatfs, (int)fd, buf));
+#elif defined(__APPLE__)
+    struct statfs host;
+    if (::fstatfs((int)fd, &host) != 0)
+    {
+        return -(int64)errno;
+    }
+    darwinToLinuxStatfs(host, buf);
+    return 0;
 #else
     (void)fd; (void)buf;
     return -(int64)ENOSYS;
