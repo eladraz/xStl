@@ -60,6 +60,8 @@
 
 // Relative sleep used to measure the monotonic clock: 1 ms
 #define POSIX_TEST_SLEEP_NS (1000000LL)
+// Sleep checked against the monotonic clock: 50 ms
+#define POSIX_TEST_SLEEP50_NS (50000000LL)
 
 class cTestPosixProcess : public cTestObject {
 public:
@@ -204,21 +206,39 @@ public:
                                                  seconds, nanoseconds) == 0);
         int64 start = seconds * 1000000000LL + nanoseconds;
 
-#if defined(__linux__)
+        // A relative sleep of 50 ms lasts at least 50 ms and under 2 s. The
+        // remaining pair is not written after a complete sleep: it stays as set.
+        int64 leftSeconds = -1;
+        int64 leftNanoseconds = -1;
         TESTS_ASSERT(cPosixProcess::sleep(CLOCK_MONOTONIC, 0, 0,
-                                          POSIX_TEST_SLEEP_NS,
-                                          NULL, NULL) == 0);
-#else
-        TESTS_ASSERT(cPosixProcess::sleep(CLOCK_MONOTONIC, 0, 0,
-                                          POSIX_TEST_SLEEP_NS,
-                                          NULL, NULL) == -ENOSYS);
-        return;
-#endif
-
+                                          POSIX_TEST_SLEEP50_NS,
+                                          &leftSeconds, &leftNanoseconds) == 0);
+        TESTS_ASSERT(leftSeconds == -1 && leftNanoseconds == -1);
         TESTS_ASSERT(cPosixProcess::clockGetTime(CLOCK_MONOTONIC,
                                                  seconds, nanoseconds) == 0);
         int64 end = seconds * 1000000000LL + nanoseconds;
-        TESTS_ASSERT(end - start >= POSIX_TEST_SLEEP_NS);
+        TESTS_ASSERT(end - start >= POSIX_TEST_SLEEP50_NS);
+        TESTS_ASSERT(end - start < 2000000000LL);
+
+        // An absolute sleep to 50 ms after now ends at or after that time
+        TESTS_ASSERT(cPosixProcess::clockGetTime(CLOCK_MONOTONIC,
+                                                 seconds, nanoseconds) == 0);
+        int64 target = seconds * 1000000000LL + nanoseconds + POSIX_TEST_SLEEP50_NS;
+        TESTS_ASSERT(cPosixProcess::sleep(CLOCK_MONOTONIC, cPosixProcess::SLEEP_ABSOLUTE,
+                                          target / 1000000000LL, target % 1000000000LL,
+                                          NULL, NULL) == 0);
+        TESTS_ASSERT(cPosixProcess::clockGetTime(CLOCK_MONOTONIC,
+                                                 seconds, nanoseconds) == 0);
+        TESTS_ASSERT(seconds * 1000000000LL + nanoseconds >= target);
+
+        // An absolute time already past returns at once; a nanosecond field of
+        // 1 s or more is EINVAL
+        TESTS_ASSERT(cPosixProcess::sleep(CLOCK_MONOTONIC, cPosixProcess::SLEEP_ABSOLUTE,
+                                          0, 1, NULL, NULL) == 0);
+        TESTS_ASSERT(cPosixProcess::sleep(CLOCK_MONOTONIC, 0, 0, 1000000000LL,
+                                          NULL, NULL) == -EINVAL);
+        TESTS_ASSERT(cPosixProcess::sleep(CLOCK_MONOTONIC, 0, 0, -1,
+                                          NULL, NULL) == -EINVAL);
     }
 #else
         void test_unsupportedOnWindows()

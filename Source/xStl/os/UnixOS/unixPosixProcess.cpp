@@ -441,6 +441,69 @@ int cPosixProcess::sleep(int clockId, int flags, int64 seconds,
         return -error;
     }
     return 0;
+#elif defined(__APPLE__)
+    // Darwin has no clock_nanosleep. A relative sleep is nanosleep(2), which
+    // stores the remaining time on EINTR. An absolute sleep reads the clock and
+    // sleeps for the difference until the target is reached, as clock_nanosleep
+    // with TIMER_ABSTIME does; an EINTR is reported without a remaining time.
+    struct timespec request;
+    request.tv_sec = (time_t)seconds;
+    request.tv_nsec = (long)nanoseconds;
+    if (nanoseconds < 0 || nanoseconds >= 1000000000LL || seconds < 0)
+    {
+        return -EINVAL;
+    }
+    struct timespec remaining;
+    remaining.tv_sec = 0;
+    remaining.tv_nsec = 0;
+    int error = 0;
+    if ((flags & SLEEP_ABSOLUTE) == 0)
+    {
+        if (nanosleep(&request, &remaining) == 0)
+        {
+            return 0;
+        }
+        error = errno;
+    }
+    else
+    {
+        for (;;)
+        {
+            struct timespec now;
+            if (clock_gettime((clockid_t)clockId, &now) != 0)
+            {
+                error = errno;
+                break;
+            }
+            if (now.tv_sec > request.tv_sec ||
+                (now.tv_sec == request.tv_sec && now.tv_nsec >= request.tv_nsec))
+            {
+                return 0;
+            }
+            struct timespec step;
+            step.tv_sec = request.tv_sec - now.tv_sec;
+            step.tv_nsec = request.tv_nsec - now.tv_nsec;
+            if (step.tv_nsec < 0)
+            {
+                step.tv_sec--;
+                step.tv_nsec += 1000000000L;
+            }
+            if (nanosleep(&step, &remaining) == 0)
+            {
+                continue;
+            }
+            error = errno;
+            remaining.tv_sec = 0;
+            remaining.tv_nsec = 0;
+            break;
+        }
+    }
+    if (remainingSeconds != NULL && remainingNanoseconds != NULL)
+    {
+        *remainingSeconds = (int64)remaining.tv_sec;
+        *remainingNanoseconds = (int64)remaining.tv_nsec;
+    }
+    return -error;
 #else
     (void)clockId; (void)flags; (void)seconds; (void)nanoseconds;
     (void)remainingSeconds; (void)remainingNanoseconds;

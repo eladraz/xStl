@@ -214,7 +214,11 @@ public:
     /**
      * @brief clock_nanosleep(2). With SLEEP_ABSOLUTE the time is absolute.
      *    On an interrupted relative sleep the remaining time is stored when
-     *    'remainingSeconds' and 'remainingNanoseconds' are not NULL.
+     *    'remainingSeconds' and 'remainingNanoseconds' are not NULL (zero
+     *    after an absolute sleep, and after any other error).
+     *    Darwin has no clock_nanosleep: a relative sleep is nanosleep(2), and
+     *    an absolute one reads 'clockId' again after each nanosleep(2) and
+     *    sleeps for the difference until the target is reached.
      * @return 0, or -errno (-EINTR when a signal interrupted the sleep).
      */
     static int sleep(int clockId, int flags, int64 seconds,
