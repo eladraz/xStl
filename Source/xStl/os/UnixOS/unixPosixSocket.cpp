@@ -35,6 +35,10 @@
 #include <sys/socket.h>
 #include <sys/uio.h>
 #include <string.h>
+#ifdef __APPLE__
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 #include "xStl/data/array.h"
 #include "xStl/os/posixSocket.h"
 
@@ -75,6 +79,70 @@ void toHostMsg(const cPosixMsg& message, struct iovec* vectors, struct msghdr& o
     out.msg_flags = message.flags;
 }
 
+#ifdef __APPLE__
+// Darwin has no SOCK_NONBLOCK or SOCK_CLOEXEC in socket(2) or accept(2). The
+// interface passes the Linux values, which are applied with fcntl(2) after the
+// call (so, unlike the Linux calls, the change is not atomic)
+#define DARWIN_SOCK_NONBLOCK (0x800)  // SOCK_NONBLOCK (Linux value)
+#define DARWIN_SOCK_CLOEXEC (0x80000) // SOCK_CLOEXEC (Linux value)
+#define DARWIN_SOCK_FLAGS (DARWIN_SOCK_NONBLOCK | DARWIN_SOCK_CLOEXEC)
+
+// Applies the flags to a descriptor: FD_CLOEXEC and O_NONBLOCK. -errno on failure.
+int64 darwinSetSockFlags(int fd, int flags)
+{
+    if ((flags & DARWIN_SOCK_CLOEXEC) != 0 && fcntl(fd, F_SETFD, FD_CLOEXEC) == -1)
+        return -(int64)errno;
+    if ((flags & DARWIN_SOCK_NONBLOCK) != 0)
+    {
+        int status = fcntl(fd, F_GETFL, 0);
+        if (status == -1 || fcntl(fd, F_SETFL, status | O_NONBLOCK) == -1)
+            return -(int64)errno;
+    }
+    return 0;
+}
+
+// socketpair with the flags carried in 'type'. Both ends are closed on failure.
+int64 darwinSocketPair(int domain, int type, int protocol, int fds[2])
+{
+    const int flags = type & DARWIN_SOCK_FLAGS;
+    if (::socketpair(domain, type & ~DARWIN_SOCK_FLAGS, protocol, fds) != 0)
+        return -(int64)errno;
+    for (int i = 0; i < 2; i++)
+    {
+        const int64 status = darwinSetSockFlags(fds[i], flags);
+        if (status != 0)
+        {
+            close(fds[0]);
+            close(fds[1]);
+            return status;
+        }
+    }
+    return 0;
+}
+
+// accept with the flags applied to the new socket. Unknown flag bits are
+// -EINVAL before the descriptor is looked at, as accept4 does on Linux.
+int64 darwinAccept(int fd, void* address, uint32* length, int flags)
+{
+    if ((flags & ~DARWIN_SOCK_FLAGS) != 0)
+        return -(int64)EINVAL;
+    socklen_t hostLength = length ? static_cast<socklen_t>(*length) : 0;
+    const int accepted = ::accept(fd, static_cast<struct sockaddr*>(address),
+                                  length ? &hostLength : nullptr);
+    if (accepted < 0)
+        return -(int64)errno;
+    const int64 status = darwinSetSockFlags(accepted, flags);
+    if (status != 0)
+    {
+        close(accepted);
+        return status;
+    }
+    if (length)
+        *length = static_cast<uint32>(hostLength);
+    return accepted;
+}
+#endif
+
 } // anonymous namespace
 
 int64 cPosixSocket::socket(int domain, int type, int protocol)
@@ -86,6 +154,8 @@ int64 cPosixSocket::socketPair(int domain, int type, int protocol, int fds[2])
 {
 #ifdef __linux__
     return socketResult(::socketpair(domain, type, protocol, fds));
+#elif defined(__APPLE__)
+    return darwinSocketPair(domain, type, protocol, fds);
 #else
     (void)domain; (void)type; (void)protocol; (void)fds;
     return -(int64)ENOSYS;
@@ -111,6 +181,8 @@ int64 cPosixSocket::accept(int fd, void* address, uint32* length, int flags)
     if (result >= 0 && length)
         *length = static_cast<uint32>(hostLength);
     return result;
+#elif defined(__APPLE__)
+    return darwinAccept(fd, address, length, flags);
 #else
     (void)fd; (void)address; (void)length; (void)flags;
     return -(int64)ENOSYS;

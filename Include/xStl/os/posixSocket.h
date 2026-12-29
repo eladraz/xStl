@@ -42,7 +42,9 @@
  * Addresses are byte blobs in the host's sockaddr layout: the caller passes
  * the address bytes and their length, and receives the address bytes and the
  * length in the same form. Ancillary data is the host's cmsghdr sequence.
- * socketpair and accept4 are Linux services: elsewhere they return -ENOSYS.
+ * socketpair and accept4 are Linux services. Darwin implements both with the
+ * Linux SOCK_CLOEXEC and SOCK_NONBLOCK values (0x80000 and 0x800), applied with
+ * fcntl(2) after the call. Other systems return -ENOSYS.
  *
  * Windows: every function throws cException(EXCEPTION_FAILED) (unsupported),
  * as cPosixFile does.
@@ -81,7 +83,11 @@ public:
     /** @brief socket(2). Returns the new fd. */
     static int64 socket(int domain, int type, int protocol);
 
-    /** @brief socketpair(2) (Linux). Stores the two ends in fds on success. */
+    /**
+     * @brief socketpair(2) (Linux; Darwin with fcntl). Stores the two ends in
+     *    fds on success. The SOCK_CLOEXEC and SOCK_NONBLOCK bits of 'type'
+     *    apply to both ends.
+     */
     static int64 socketPair(int domain, int type, int protocol, int fds[2]);
 
     /** @brief bind(2) to the sockaddr of 'length' bytes at 'address'. */
@@ -91,7 +97,8 @@ public:
     static int64 listen(int fd, int backlog);
 
     /**
-     * @brief accept4(2) (Linux). 'address' and 'length' (in/out) may be null;
+     * @brief accept4(2) (Linux; Darwin with accept(2) and fcntl, not atomic).
+     *    'address' and 'length' (in/out) may be null;
      *    'flags' are host SOCK_CLOEXEC and SOCK_NONBLOCK bits. Returns the new fd.
      */
     static int64 accept(int fd, void* address, uint32* length, int flags);

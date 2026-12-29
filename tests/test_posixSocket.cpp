@@ -43,6 +43,7 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/uio.h>
+#include <fcntl.h>
 #endif
 #include "xStl/types.h"
 #include "xStl/os/os.h"
@@ -61,6 +62,10 @@
 #else
 #define POSIX_SOCKET_TEST_LINUX (0)
 #endif
+// The SOCK_NONBLOCK and SOCK_CLOEXEC bits of the interface (the Linux values;
+// the Darwin socket headers do not define them)
+#define POSIX_SOCKET_TEST_NONBLOCK (0x800)
+#define POSIX_SOCKET_TEST_CLOEXEC (0x80000)
 
 #if POSIX_SOCKET_TEST_UNIX
 
@@ -97,29 +102,36 @@ private:
 class cTestPosixSocket : public cTestObject {
 public:
 #if POSIX_SOCKET_TEST_UNIX
-    // A connected stream pair: data both ways, shutdown(SHUT_WR) gives the peer end of file
+    // A connected stream pair with CLOEXEC and NONBLOCK: both ends carry the
+    // flags (seen through fcntl), data goes both ways, an empty pair reads EAGAIN,
+    // and shutdown(SHUT_WR) gives the peer end of file
     void test_streamPair()
     {
-#if POSIX_SOCKET_TEST_LINUX
         int fds[2] = { -1, -1 };
-        TESTS_ASSERT(cPosixSocket::socketPair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds) == 0);
+        TESTS_ASSERT(cPosixSocket::socketPair(AF_UNIX, SOCK_STREAM | POSIX_SOCKET_TEST_CLOEXEC |
+                                              POSIX_SOCKET_TEST_NONBLOCK, 0, fds) == 0);
+        TESTS_ASSERT(fds[0] >= 0 && fds[1] >= 0);
+        for (int i = 0; i < 2; i++)
+        {
+            TESTS_ASSERT((fcntl(fds[i], F_GETFD) & FD_CLOEXEC) != 0);
+            TESTS_ASSERT((fcntl(fds[i], F_GETFL) & O_NONBLOCK) != 0);
+        }
         TESTS_ASSERT(cPosixFile::write(fds[0], "ping", 4) == 4);
         char buffer[8];
         memset(buffer, 0, sizeof(buffer));
         TESTS_ASSERT(cPosixFile::read(fds[1], buffer, 4) == 4);
         TESTS_ASSERT(memcmp(buffer, "ping", 4) == 0);
+        TESTS_ASSERT(cPosixFile::read(fds[1], buffer, 4) == -EAGAIN);
         TESTS_ASSERT(cPosixSocket::shutdown(fds[0], SHUT_WR) == 0);
         TESTS_ASSERT(cPosixFile::read(fds[1], buffer, 4) == 0);
         TESTS_ASSERT(cPosixFile::close(fds[0]) == 0);
         TESTS_ASSERT(cPosixFile::close(fds[1]) == 0);
-#endif
     }
 
-    // A listening socket: bind, listen, connect, accept (with a non-blocking flag), names of both ends. accept is
-    // a Linux service (accept4), so the test is skipped on the other UNIX systems.
+    // A listening socket: bind, listen, connect, accept with CLOEXEC and NONBLOCK (seen through fcntl),
+    // names of both ends
     void test_listenAccept()
     {
-#if POSIX_SOCKET_TEST_LINUX
         cSocketPath path;
         sockaddr_un address;
         const uint32 length = path.address(address);
@@ -128,6 +140,8 @@ public:
         TESTS_ASSERT(listener >= 0);
         TESTS_ASSERT(cPosixSocket::bind(static_cast<int>(listener), &address, length) == 0);
         TESTS_ASSERT(cPosixSocket::listen(static_cast<int>(listener), 4) == 0);
+        // unknown accept flag bits are -EINVAL on a listening socket
+        TESTS_ASSERT(cPosixSocket::accept(static_cast<int>(listener), nullptr, nullptr, 0x1000) == -EINVAL);
 
         int64 client = cPosixSocket::socket(AF_UNIX, SOCK_STREAM, 0);
         TESTS_ASSERT(client >= 0);
@@ -135,8 +149,11 @@ public:
 
         sockaddr_un peer;
         uint32 peerLength = sizeof(peer);
-        int64 server = cPosixSocket::accept(static_cast<int>(listener), &peer, &peerLength, SOCK_NONBLOCK);
+        int64 server = cPosixSocket::accept(static_cast<int>(listener), &peer, &peerLength,
+                                            POSIX_SOCKET_TEST_NONBLOCK | POSIX_SOCKET_TEST_CLOEXEC);
         TESTS_ASSERT(server >= 0);
+        TESTS_ASSERT((fcntl(static_cast<int>(server), F_GETFD) & FD_CLOEXEC) != 0);
+        TESTS_ASSERT((fcntl(static_cast<int>(server), F_GETFL) & O_NONBLOCK) != 0);
         TESTS_ASSERT(peerLength >= offsetof(sockaddr_un, sun_path));
 
         sockaddr_un name;
@@ -165,7 +182,6 @@ public:
         TESTS_ASSERT(cPosixFile::close(static_cast<int>(server)) == 0);
         TESTS_ASSERT(cPosixFile::close(static_cast<int>(client)) == 0);
         TESTS_ASSERT(cPosixFile::close(static_cast<int>(listener)) == 0);
-#endif
     }
 
     // SCM_RIGHTS: a pipe end sent over a datagram pair arrives as a new fd that reads the same pipe; the name
@@ -250,14 +266,10 @@ public:
         TESTS_ASSERT(cPosixSocket::recvFrom(-1, &byte, 1, 0, nullptr, nullptr) == -EBADF);
     }
 
-    // The Linux-only services report ENOSYS on the other UNIX systems
-    void test_enosysOnOtherUnix()
+    // A bad descriptor is -EBADF (unknown accept flags are checked on a listening socket in test_listenAccept)
+    void test_acceptErrors()
     {
-#if !POSIX_SOCKET_TEST_LINUX
-        int fds[2] = { -1, -1 };
-        TESTS_ASSERT(cPosixSocket::socketPair(AF_UNIX, SOCK_STREAM, 0, fds) == -ENOSYS);
-        TESTS_ASSERT(cPosixSocket::accept(0, nullptr, nullptr, 0) == -ENOSYS);
-#endif
+        TESTS_ASSERT(cPosixSocket::accept(-1, nullptr, nullptr, 0) == -EBADF);
     }
 #else
     // Windows: every service is unsupported
@@ -277,7 +289,7 @@ public:
         test_listenAccept();
         test_scmRights();
         test_errors();
-        test_enosysOnOtherUnix();
+        test_acceptErrors();
 #else
         test_unsupported();
 #endif
