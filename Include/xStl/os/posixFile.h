@@ -106,19 +106,25 @@ public:
     /** @brief dup(2). */
     static int64 dup(int fd);
 
-    /** @brief dup3(2): duplicate 'oldFd' to 'newFd' with host 'flags'. */
+    /**
+     * @brief dup3(2): duplicate 'oldFd' to 'newFd' with host 'flags'. Only
+     *    O_CLOEXEC is accepted; equal descriptors or other flags are -EINVAL.
+     *    On Darwin it is dup2 followed by fcntl(F_SETFD).
+     */
     static int64 dup3(int oldFd, int newFd, int flags);
 
     /**
      * @brief pipe2(2). Stores the read end in fds[0] and the write end in
-     *    fds[1] on success.
+     *    fds[1] on success. 'flags' are host O_CLOEXEC and O_NONBLOCK; other
+     *    bits are -EINVAL. On Darwin it is pipe followed by fcntl.
      */
     static int64 pipe2(int fds[2], int flags);
 
     /**
      * @brief eventfd(2): a file descriptor holding a 64-bit counter that starts
      *    at 'initval'. 'flags' are the host EFD_SEMAPHORE, EFD_NONBLOCK and
-     *    EFD_CLOEXEC bits. Returns the new fd. Linux only: -ENOSYS elsewhere.
+     *    EFD_CLOEXEC bits. Returns the new fd. Linux only: -ENOSYS elsewhere,
+     *    Darwin included (it has no eventfd and none is emulated).
      */
     static int64 eventfd(uint32 initval, int flags);
 
@@ -146,25 +152,36 @@ public:
     /** @brief fsync(2). */
     static int64 fsync(int fd);
 
-    /** @brief fdatasync(2). */
+    /**
+     * @brief fdatasync(2). On Darwin it is fcntl(F_FULLFSYNC), which flushes
+     *    the drive cache too, and fsync(2) when the file system refuses it.
+     */
     static int64 fdatasync(int fd);
 
     /**
      * @brief ppoll(2). 'pollfds' points to 'count' host struct pollfd.
      *    'timeoutNs' is nanoseconds; NULL waits forever. A negative timeout
-     *    returns -EINVAL. Returns the number of ready descriptors.
+     *    returns -EINVAL. Returns the number of ready descriptors. On Darwin
+     *    the timeout is poll(2) milliseconds, rounded up (and capped at
+     *    INT_MAX milliseconds).
      */
     static int64 ppoll(void* pollfds, uint64 count, const int64* timeoutNs);
 
     /**
      * @brief fallocate(2). 'mode' is the host FALLOC_FL_* mask, 'offset' and
-     *    'length' are in bytes. Returns 0 or -errno.
+     *    'length' are in bytes. Returns 0 or -errno. Darwin supports mode 0
+     *    only (others -EOPNOTSUPP): it preallocates the space past the current
+     *    end of the file and extends the file to offset+length. Space inside
+     *    the existing file is not preallocated.
      */
     static int64 fallocate(int fd, int mode, int64 offset, int64 length);
 
     /**
      * @brief posix_fadvise(3) with the host POSIX_FADV_* 'advice'. Returns 0
-     *    or -errno. The libc error number is negated, not left in errno.
+     *    or -errno. The libc error number is negated, not left in errno. On
+     *    Darwin only POSIX_FADV_WILLNEED has an effect (a read-ahead advisory;
+     *    length 0 means to the end of the file); the other valid advice values
+     *    return 0 and do nothing.
      */
     static int64 fadvise(int fd, int64 offset, int64 length, int advice);
 

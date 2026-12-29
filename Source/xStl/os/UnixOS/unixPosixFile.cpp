@@ -33,7 +33,9 @@
  * unixPosixFile.cpp
  *
  * Unix implementation of cPosixFile: each call wraps one libc call and
- * returns its result, or -errno when it failed.
+ * returns its result, or -errno when it failed. Where the system lacks a
+ * call (pipe2, dup3, ppoll, fdatasync, fallocate, fadvise on Darwin), it is
+ * built from the nearest calls and fcntl commands.
  *
  * Author: Elad Raz <e@eladraz.com>
  */
@@ -52,9 +54,22 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <errno.h>
+#ifdef __APPLE__
+#include <limits.h>
+#endif
 
 #include "xStl/types.h"
 #include "xStl/os/posixFile.h"
+
+// posix_fadvise(2) advice values, for C libraries that do not define them
+#ifndef POSIX_FADV_NORMAL
+#define POSIX_FADV_NORMAL     0 // POSIX_FADV_NORMAL
+#define POSIX_FADV_RANDOM     1 // POSIX_FADV_RANDOM
+#define POSIX_FADV_SEQUENTIAL 2 // POSIX_FADV_SEQUENTIAL
+#define POSIX_FADV_WILLNEED   3 // POSIX_FADV_WILLNEED
+#define POSIX_FADV_DONTNEED   4 // POSIX_FADV_DONTNEED
+#define POSIX_FADV_NOREUSE    5 // POSIX_FADV_NOREUSE
+#endif
 
 // A libc result (-1 with errno on failure) as the -errno convention. errno is
 // read before anything else runs.
@@ -78,6 +93,242 @@ static bool toHostIovec(const cPosixIoVec* iov, int count,
     }
     return true;
 }
+
+#ifdef __APPLE__
+// Darwin services that have no direct libc call. The fcntl(2) commands below
+// are written as numbers, from the public documentation of each command.
+enum {
+    DARWIN_F_PREALLOCATE    = 42,   // F_PREALLOCATE
+    DARWIN_F_RDADVISE       = 44,   // F_RDADVISE
+    DARWIN_F_FULLFSYNC      = 51,   // F_FULLFSYNC
+    DARWIN_F_PEOFPOSMODE    = 3,    // F_PEOFPOSMODE: allocate after the end of file
+    DARWIN_F_ALLOCATECONTIG = 0x2,  // F_ALLOCATECONTIG: prefer contiguous blocks
+    DARWIN_F_ALLOCATEALL    = 0x4   // F_ALLOCATEALL: all of the request or none
+};
+
+// Argument of F_PREALLOCATE (same layout as the system's fstore_t)
+struct cDarwinFStore
+{
+    uint32 flags;
+    int32 posMode;
+    int64 offset;
+    int64 length;
+    int64 bytesAllocated;
+};
+
+// Argument of F_RDADVISE (same layout as the system's radvisory)
+struct cDarwinRadvisory
+{
+    int64 offset;
+    int32 count;
+};
+
+// Set or clear FD_CLOEXEC. False with errno set on failure.
+static bool darwinSetCloseOnExec(int fd, bool enable)
+{
+    return fcntl(fd, F_SETFD, enable ? FD_CLOEXEC : 0) != -1;
+}
+
+// Set O_NONBLOCK on top of the current status flags. False with errno set on
+// failure.
+static bool darwinEnableNonBlock(int fd)
+{
+    int status = fcntl(fd, F_GETFL, 0);
+    if (status == -1)
+    {
+        return false;
+    }
+    return fcntl(fd, F_SETFL, status | O_NONBLOCK) != -1;
+}
+
+// pipe2 as pipe followed by fcntl. The flags are applied before the descriptors
+// are returned; a failure closes both ends.
+static int64 darwinPipe2(int fds[2], int flags)
+{
+    if ((flags & ~(O_CLOEXEC | O_NONBLOCK)) != 0)
+    {
+        return -(int64)EINVAL;
+    }
+    if (pipe(fds) != 0)
+    {
+        return -(int64)errno;
+    }
+    for (int i = 0; i < 2; i++)
+    {
+        bool ok = true;
+        if ((flags & O_CLOEXEC) != 0)
+        {
+            ok = darwinSetCloseOnExec(fds[i], true);
+        }
+        if (ok && (flags & O_NONBLOCK) != 0)
+        {
+            ok = darwinEnableNonBlock(fds[i]);
+        }
+        if (!ok)
+        {
+            int error = errno;
+            close(fds[0]);
+            close(fds[1]);
+            return -(int64)error;
+        }
+    }
+    return 0;
+}
+
+// dup3 as dup2 followed by fcntl. Equal descriptors and unknown flags are
+// EINVAL, as on Linux. The new descriptor gets FD_CLOEXEC only with O_CLOEXEC.
+static int64 darwinDup3(int oldFd, int newFd, int flags)
+{
+    if (oldFd == newFd || (flags & ~O_CLOEXEC) != 0)
+    {
+        return -(int64)EINVAL;
+    }
+    if (dup2(oldFd, newFd) == -1)
+    {
+        return -(int64)errno;
+    }
+    if (!darwinSetCloseOnExec(newFd, (flags & O_CLOEXEC) != 0))
+    {
+        int error = errno;
+        close(newFd);
+        return -(int64)error;
+    }
+    return newFd;
+}
+
+// ppoll as poll. There is no signal mask argument (the wrapper passes NULL on
+// Linux too), so nothing has to be swapped around the call. A timeout is
+// rounded up to whole milliseconds, so a positive timeout never polls at once.
+static int64 darwinPpoll(void* pollfds, uint64 count, const int64* timeoutNs)
+{
+    int timeoutMs = -1;
+    if (timeoutNs != NULL)
+    {
+        if (*timeoutNs < 0)
+        {
+            return -(int64)EINVAL;
+        }
+        int64 ms = *timeoutNs / 1000000LL +
+                   ((*timeoutNs % 1000000LL) != 0 ? 1 : 0);
+        timeoutMs = (ms > INT_MAX) ? INT_MAX : (int)ms;
+    }
+    return posixResult(::poll((struct pollfd*)pollfds, (nfds_t)count,
+                              timeoutMs));
+}
+
+// fdatasync: F_FULLFSYNC flushes the drive cache too; file systems that refuse
+// it get a plain fsync.
+static int64 darwinFdatasync(int fd)
+{
+    if (fcntl(fd, DARWIN_F_FULLFSYNC) != -1)
+    {
+        return 0;
+    }
+    return posixResult(::fsync(fd));
+}
+
+// fallocate with mode 0: the space past the current end of the file is
+// preallocated, then the file is extended to offset+length. Space inside the
+// existing file is not preallocated.
+static int64 darwinFallocate(int fd, int mode, int64 offset, int64 length)
+{
+    const int64 maxOffset = 0x7fffffffffffffffLL;
+    if (mode != 0)
+    {
+        return -(int64)EOPNOTSUPP;
+    }
+    if (offset < 0 || length <= 0)
+    {
+        return -(int64)EINVAL;
+    }
+    if (length > maxOffset - offset)
+    {
+        return -(int64)EFBIG;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0)
+    {
+        return -(int64)errno;
+    }
+    int64 end = offset + length;
+    if ((int64)st.st_size >= end)
+    {
+        return 0;
+    }
+
+    // Contiguous blocks first; any pieces when the disk is too fragmented
+    uint32 flags = DARWIN_F_ALLOCATECONTIG;
+    int64 need = end - (int64)st.st_size;
+    cDarwinFStore store = { flags, DARWIN_F_PEOFPOSMODE, 0, need, 0 };
+    if (fcntl(fd, DARWIN_F_PREALLOCATE, &store) == -1)
+    {
+        flags = DARWIN_F_ALLOCATEALL;
+        store.flags = flags;
+        store.posMode = DARWIN_F_PEOFPOSMODE;
+        store.offset = 0;
+        store.length = need;
+        store.bytesAllocated = 0;
+        if (fcntl(fd, DARWIN_F_PREALLOCATE, &store) == -1)
+        {
+            return -(int64)errno;
+        }
+    }
+    if (store.bytesAllocated < need)
+    {
+        return -(int64)ENOSPC;
+    }
+    if (ftruncate(fd, (off_t)end) != 0)
+    {
+        return -(int64)errno;
+    }
+    return 0;
+}
+
+// fadvise: only WILLNEED does anything (a read-ahead advisory). Other valid
+// advice is accepted and ignored. A bad descriptor is EBADF for every advice.
+static int64 darwinFadvise(int fd, int64 offset, int64 length, int advice)
+{
+    if (advice < POSIX_FADV_NORMAL || advice > POSIX_FADV_NOREUSE)
+    {
+        return -(int64)EINVAL;
+    }
+    if (offset < 0 || length < 0)
+    {
+        return -(int64)EINVAL;
+    }
+    if (fcntl(fd, F_GETFD) == -1)
+    {
+        return -(int64)errno;
+    }
+    if (advice != POSIX_FADV_WILLNEED)
+    {
+        return 0;
+    }
+
+    // A length of 0 means "to the end of the file"
+    int64 count = length;
+    if (count == 0)
+    {
+        struct stat st;
+        if (fstat(fd, &st) != 0)
+        {
+            return -(int64)errno;
+        }
+        count = (int64)st.st_size - offset;
+    }
+    if (count <= 0)
+    {
+        return 0;
+    }
+    cDarwinRadvisory readAhead = { offset,
+                                   (count > INT_MAX) ? INT_MAX : (int32)count };
+    if (fcntl(fd, DARWIN_F_RDADVISE, &readAhead) == -1)
+    {
+        return -(int64)errno;
+    }
+    return 0;
+}
+#endif
 
 int64 cPosixFile::read(int fd, void* buffer, uint64 length)
 {
@@ -143,8 +394,10 @@ int64 cPosixFile::dup(int fd)
 
 int64 cPosixFile::dup3(int oldFd, int newFd, int flags)
 {
-#ifdef __linux__
+#if defined(__linux__)
     return posixResult(::dup3(oldFd, newFd, flags));
+#elif defined(__APPLE__)
+    return darwinDup3(oldFd, newFd, flags);
 #else
     (void)oldFd; (void)newFd; (void)flags;
     return -(int64)ENOSYS;
@@ -153,8 +406,10 @@ int64 cPosixFile::dup3(int oldFd, int newFd, int flags)
 
 int64 cPosixFile::pipe2(int fds[2], int flags)
 {
-#ifdef __linux__
+#if defined(__linux__)
     return posixResult(::pipe2(fds, flags));
+#elif defined(__APPLE__)
+    return darwinPipe2(fds, flags);
 #else
     (void)fds; (void)flags;
     return -(int64)ENOSYS;
@@ -198,8 +453,10 @@ int64 cPosixFile::fsync(int fd)
 
 int64 cPosixFile::fdatasync(int fd)
 {
-#ifdef __linux__
+#if defined(__linux__)
     return posixResult(::fdatasync(fd));
+#elif defined(__APPLE__)
+    return darwinFdatasync(fd);
 #else
     (void)fd;
     return -(int64)ENOSYS;
@@ -223,6 +480,8 @@ int64 cPosixFile::ppoll(void* pollfds, uint64 count, const int64* timeoutNs)
     }
     return posixResult(::ppoll((struct pollfd*)pollfds, (nfds_t)count,
                                timeoutPtr, NULL));
+#elif defined(__APPLE__)
+    return darwinPpoll(pollfds, count, timeoutNs);
 #else
     (void)pollfds; (void)count; (void)timeoutNs;
     return -(int64)ENOSYS;
@@ -231,8 +490,10 @@ int64 cPosixFile::ppoll(void* pollfds, uint64 count, const int64* timeoutNs)
 
 int64 cPosixFile::fallocate(int fd, int mode, int64 offset, int64 length)
 {
-#ifdef __linux__
+#if defined(__linux__)
     return posixResult(::fallocate(fd, mode, (off_t)offset, (off_t)length));
+#elif defined(__APPLE__)
+    return darwinFallocate(fd, mode, offset, length);
 #else
     (void)fd; (void)mode; (void)offset; (void)length;
     return -(int64)ENOSYS;
@@ -241,10 +502,12 @@ int64 cPosixFile::fallocate(int fd, int mode, int64 offset, int64 length)
 
 int64 cPosixFile::fadvise(int fd, int64 offset, int64 length, int advice)
 {
-#ifdef __linux__
+#if defined(__linux__)
     // posix_fadvise returns the error number itself, not -1 with errno
     int ret = posix_fadvise(fd, (off_t)offset, (off_t)length, advice);
     return (ret == 0) ? 0 : -(int64)ret;
+#elif defined(__APPLE__)
+    return darwinFadvise(fd, offset, length, advice);
 #else
     (void)fd; (void)offset; (void)length; (void)advice;
     return -(int64)ENOSYS;

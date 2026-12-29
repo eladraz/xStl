@@ -42,7 +42,7 @@
 #define POSIX_FILE_TEST_UNIX (0)
 #else
 #define POSIX_FILE_TEST_UNIX (1)
-// dup3, pipe2, fdatasync and ppoll exist on Linux only; elsewhere they -ENOSYS
+// eventfd, fchmod and fchown exist on Linux only; elsewhere they -ENOSYS
 #if defined(__linux__)
 #define POSIX_FILE_TEST_LINUX (1)
 #else
@@ -63,6 +63,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+// posix_fadvise(2) advice values, for C libraries that do not define them
+#ifndef POSIX_FADV_NORMAL
+#define POSIX_FADV_NORMAL     0 // POSIX_FADV_NORMAL
+#define POSIX_FADV_RANDOM     1 // POSIX_FADV_RANDOM
+#define POSIX_FADV_SEQUENTIAL 2 // POSIX_FADV_SEQUENTIAL
+#define POSIX_FADV_WILLNEED   3 // POSIX_FADV_WILLNEED
+#define POSIX_FADV_DONTNEED   4 // POSIX_FADV_DONTNEED
+#define POSIX_FADV_NOREUSE    5 // POSIX_FADV_NOREUSE
+#endif
 #endif
 
 #include "xStl/types.h"
@@ -136,11 +146,7 @@ public:
         TESTS_ASSERT(cPosixFile::pwrite(fd, "W", 1, 6) == 1);
         TESTS_ASSERT(cPosixFile::ftruncate(fd, 8) == 0);
         TESTS_ASSERT(cPosixFile::fsync(fd) == 0);
-#if POSIX_FILE_TEST_LINUX
         TESTS_ASSERT(cPosixFile::fdatasync(fd) == 0);
-#else
-        TESTS_ASSERT(cPosixFile::fdatasync(fd) == -ENOSYS);
-#endif
         TESTS_ASSERT(cPosixFile::lseek(fd, 0, SEEK_END) == 8);
 
         TESTS_ASSERT(cPosixFile::close(fd) == 0);
@@ -181,6 +187,32 @@ public:
         TESTS_ASSERT(cPosixFile::read(fd, &value, sizeof(value)) == 8);
         TESTS_ASSERT(value == 1);
         TESTS_ASSERT(cPosixFile::close(fd) == 0);
+    }
+
+#endif
+
+    // pipe2 flags are applied to both ends: FD_CLOEXEC and O_NONBLOCK; other
+    // flags are EINVAL and create nothing
+    void test_pipe2Flags()
+    {
+        int fds[2] = { -1, -1 };
+        TESTS_ASSERT(cPosixFile::pipe2(fds, O_CLOEXEC | O_NONBLOCK) == 0);
+        for (int i = 0; i < 2; i++)
+        {
+            int64 fdFlags = cPosixFile::fcntlInt(fds[i], F_GETFD, 0);
+            TESTS_ASSERT(fdFlags >= 0);
+            TESTS_ASSERT((fdFlags & FD_CLOEXEC) != 0);
+            int64 statusFlags = cPosixFile::fcntlInt(fds[i], F_GETFL, 0);
+            TESTS_ASSERT(statusFlags >= 0);
+            TESTS_ASSERT((statusFlags & O_NONBLOCK) != 0);
+        }
+        char byte = 0;
+        TESTS_ASSERT(cPosixFile::read(fds[0], &byte, 1) == -EAGAIN);
+        TESTS_ASSERT(cPosixFile::close(fds[0]) == 0);
+        TESTS_ASSERT(cPosixFile::close(fds[1]) == 0);
+
+        int bad[2] = { -1, -1 };
+        TESTS_ASSERT(cPosixFile::pipe2(bad, O_APPEND) == -EINVAL);
     }
 
     // writev of three iovecs, read back in order; readv scatters the same bytes
@@ -261,6 +293,12 @@ public:
         TESTS_ASSERT((flags & FD_CLOEXEC) == 0);
         TESTS_ASSERT(cPosixFile::close((int)target) == 0);
 
+        // Equal descriptors and any flag other than O_CLOEXEC are EINVAL
+        TESTS_ASSERT(cPosixFile::dup3(fds[1], fds[1], 0) == -EINVAL);
+        TESTS_ASSERT(cPosixFile::dup3(fds[1], (int)target, O_NONBLOCK) ==
+                     -EINVAL);
+        TESTS_ASSERT(cPosixFile::fcntlInt((int)target, F_GETFD, 0) == -EBADF);
+
         TESTS_ASSERT(cPosixFile::close(fds[0]) == 0);
         TESTS_ASSERT(cPosixFile::close(fds[1]) == 0);
     }
@@ -332,10 +370,16 @@ public:
         entry.revents = 0;
         int64 noWait = 0;
         TESTS_ASSERT(cPosixFile::ppoll(&entry, 1, &noWait) == 0);
+        int64 oneMs = 1000000;
+        TESTS_ASSERT(cPosixFile::ppoll(&entry, 1, &oneMs) == 0);
+        TESTS_ASSERT(entry.revents == 0);
 
         TESTS_ASSERT(cPosixFile::write(fds[1], "x", 1) == 1);
         entry.revents = 0;
         TESTS_ASSERT(cPosixFile::ppoll(&entry, 1, &noWait) == 1);
+        TESTS_ASSERT((entry.revents & POLLIN) != 0);
+        entry.revents = 0;
+        TESTS_ASSERT(cPosixFile::ppoll(&entry, 1, &oneMs) == 1);
         TESTS_ASSERT((entry.revents & POLLIN) != 0);
 
         int64 negative = -1;
@@ -345,7 +389,6 @@ public:
         TESTS_ASSERT(cPosixFile::close(fds[1]) == 0);
     }
 
-#endif
     // flock: an exclusive lock on one open file refuses other open files
     // (EWOULDBLOCK), shared locks coexist, LOCK_UN releases, no operation is an error
     void test_flock()
@@ -379,7 +422,6 @@ public:
         TESTS_ASSERT(cPosixFile::close(fd) == 0);
     }
 
-#if POSIX_FILE_TEST_LINUX
     // fallocate: mode 0 grows the file to offset+length keeping the data,
     // FALLOC_FL_KEEP_SIZE allocates without changing the size; bad arguments EINVAL
     void test_fallocate()
@@ -402,9 +444,16 @@ public:
         TESTS_ASSERT(cPosixFile::pread(fd, buffer, 5, 6) == 5);
         TESTS_ASSERT(memcmp(buffer, "world", 5) == 0);
 
+#if POSIX_FILE_TEST_LINUX
         TESTS_ASSERT(cPosixFile::fallocate((int)fd, FALLOC_FL_KEEP_SIZE, 0,
                                            8192) == 0);
         TESTS_ASSERT(cPosixFile::lseek(fd, 0, SEEK_END) == 4096);
+#else
+        // Darwin: any mode other than 0 is not supported
+        TESTS_ASSERT(cPosixFile::fallocate((int)fd, 1, 0, 8192) ==
+                     -EOPNOTSUPP);
+        TESTS_ASSERT(cPosixFile::lseek(fd, 0, SEEK_END) == 4096);
+#endif
 
         TESTS_ASSERT(cPosixFile::fallocate(-1, 0, 0, 16) == -EBADF);
         TESTS_ASSERT(cPosixFile::close(fd) == 0);
@@ -425,19 +474,26 @@ public:
                                          POSIX_FADV_SEQUENTIAL) == 0);
         TESTS_ASSERT(cPosixFile::fadvise((int)fd, 0, 0,
                                          POSIX_FADV_DONTNEED) == 0);
+        TESTS_ASSERT(cPosixFile::fadvise((int)fd, 0, 0,
+                                         POSIX_FADV_WILLNEED) == 0);
+        TESTS_ASSERT(cPosixFile::fadvise((int)fd, 0, 0,
+                                         POSIX_FADV_RANDOM) == 0);
         TESTS_ASSERT(cPosixFile::fadvise((int)fd, 0, 0, 99) == -EINVAL);
         TESTS_ASSERT(cPosixFile::fadvise(-1, 0, 0, POSIX_FADV_NORMAL) ==
                      -EBADF);
         TESTS_ASSERT(cPosixFile::close(fd) == 0);
 
+#if POSIX_FILE_TEST_LINUX
         int fds[2] = { -1, -1 };
         TESTS_ASSERT(cPosixFile::pipe2(fds, 0) == 0);
         TESTS_ASSERT(cPosixFile::fadvise(fds[0], 0, 0, POSIX_FADV_NORMAL) ==
                      -ESPIPE);
         TESTS_ASSERT(cPosixFile::close(fds[0]) == 0);
         TESTS_ASSERT(cPosixFile::close(fds[1]) == 0);
+#endif
     }
 
+#if POSIX_FILE_TEST_LINUX
     // fchmod sets the permission bits of the open file; fchown to the
     // process's own ids and the -1 "unchanged" form succeed; bad fd is EBADF
     void test_fchmodAndFchown()
@@ -467,18 +523,10 @@ public:
     }
 #endif
 #if !POSIX_FILE_TEST_LINUX
-    // The Linux-only services report ENOSYS on other UNIX systems
+    // eventfd and fchmod/fchown report ENOSYS on other UNIX systems
     void test_enosysOnOtherUnix()
     {
-        int fds[2] = { -1, -1 };
-        int64 timeout = 0;
-        char byte = 0;
-        TESTS_ASSERT(cPosixFile::pipe2(fds, 0) == -ENOSYS);
         TESTS_ASSERT(cPosixFile::eventfd(0, 0) == -ENOSYS);
-        TESTS_ASSERT(cPosixFile::dup3(0, 1, 0) == -ENOSYS);
-        TESTS_ASSERT(cPosixFile::ppoll(&byte, 0, &timeout) == -ENOSYS);
-        TESTS_ASSERT(cPosixFile::fallocate(0, 0, 0, 1) == -ENOSYS);
-        TESTS_ASSERT(cPosixFile::fadvise(0, 0, 0, 0) == -ENOSYS);
         TESTS_ASSERT(cPosixFile::fchmod(0, 0600) == -ENOSYS);
         TESTS_ASSERT(cPosixFile::fchown(0, -1, -1) == -ENOSYS);
     }
@@ -513,19 +561,18 @@ public:
 #if POSIX_FILE_TEST_UNIX
         test_fileRoundTrip();
         test_badFileDescriptor();
-#if POSIX_FILE_TEST_LINUX
         test_pipeVectors();
-        test_eventfd();
+        test_pipe2Flags();
         test_dup();
         test_dup3CloseOnExec();
         test_fcntlStatusFlags();
         test_fcntlLock();
         test_ioctlAndPoll();
-#endif
         test_flock();
-#if POSIX_FILE_TEST_LINUX
         test_fallocate();
         test_fadvise();
+#if POSIX_FILE_TEST_LINUX
+        test_eventfd();
         test_fchmodAndFchown();
 #else
         test_enosysOnOtherUnix();
