@@ -144,6 +144,105 @@ static void darwinToLinuxStatfs(const struct statfs& host, void* buf)
     memcpy(buf, &out, sizeof(out));
 }
 
+// Darwin: an empty path with AT_EMPTY_PATH names the object that dirfd is. AT_FDCWD
+// names the working directory, which the *at() calls reach through '.'.
+static int darwinEmptyPath(const char* path, int flags)
+{
+    return (flags & DARWIN_AT_EMPTY_PATH) != 0 && path != NULL && path[0] == '\0';
+}
+
+static int darwinFstatAt(int64 dirfd, const char* path, int flags, struct stat* st)
+{
+    if (!darwinEmptyPath(path, flags))
+    {
+        return fstatat(hostDirFd(dirfd), path, st, hostAtFlags(flags, 0));
+    }
+    if (hostDirFd(dirfd) == AT_FDCWD)
+    {
+        return fstatat(AT_FDCWD, ".", st, 0);
+    }
+    return fstat((int)dirfd, st);
+}
+
+// The Linux struct statx (256 bytes), the record statx fills. Darwin fills the basic
+// fields and the birth time from struct stat; the mount id and the direct I/O
+// alignments are 0. A timestamp is { i64 tv_sec; u32 tv_nsec; i32 reserved }.
+struct cDarwinStatxTime
+{
+    int64 sec;
+    uint32 nsec;
+    int32 reserved;
+};
+
+struct cDarwinStatx
+{
+    uint32 mask;
+    uint32 blksize;
+    uint64 attributes;
+    uint32 nlink;
+    uint32 uid;
+    uint32 gid;
+    uint16 mode;
+    uint16 spare0;
+    uint64 ino;
+    uint64 size;
+    uint64 blocks;
+    uint64 attributesMask;
+    cDarwinStatxTime atime;
+    cDarwinStatxTime btime;
+    cDarwinStatxTime ctime;
+    cDarwinStatxTime mtime;
+    uint32 rdevMajor;
+    uint32 rdevMinor;
+    uint32 devMajor;
+    uint32 devMinor;
+    uint64 mntId;
+    uint32 dioMemAlign;
+    uint32 dioOffsetAlign;
+    uint64 spare3[12];
+};
+typedef char darwinStatxSizeCheck[(sizeof(cDarwinStatx) == 256) ? 1 : -1];
+
+static void darwinStatxTime(cDarwinStatxTime& out, const struct timespec& ts)
+{
+    out.sec = (int64)ts.tv_sec;
+    out.nsec = (uint32)ts.tv_nsec;
+    out.reserved = 0;
+}
+
+// statx on Darwin: every basic field and the birth time are filled, so the mask
+// reports STATX_BASIC_STATS (0x7ff) and STATX_BTIME (0x800) whatever was asked for.
+static int64 darwinStatx(int64 dirfd, const char* path, int flags, void* buf)
+{
+    struct stat st;
+    memset(&st, 0, sizeof(st));
+    if (darwinFstatAt(dirfd, path, flags, &st) != 0)
+    {
+        return -(int64)errno;
+    }
+    cDarwinStatx out;
+    memset(&out, 0, sizeof(out));
+    out.mask = 0xfff;
+    out.blksize = (uint32)st.st_blksize;
+    out.nlink = (uint32)st.st_nlink;
+    out.uid = (uint32)st.st_uid;
+    out.gid = (uint32)st.st_gid;
+    out.mode = (uint16)st.st_mode;
+    out.ino = (uint64)st.st_ino;
+    out.size = (uint64)st.st_size;
+    out.blocks = (uint64)st.st_blocks;
+    darwinStatxTime(out.atime, st.st_atimespec);
+    darwinStatxTime(out.btime, st.st_birthtimespec);
+    darwinStatxTime(out.ctime, st.st_ctimespec);
+    darwinStatxTime(out.mtime, st.st_mtimespec);
+    out.rdevMajor = (uint32)major(st.st_rdev);
+    out.rdevMinor = (uint32)minor(st.st_rdev);
+    out.devMajor = (uint32)major(st.st_dev);
+    out.devMinor = (uint32)minor(st.st_dev);
+    memcpy(buf, &out, sizeof(out));
+    return 0;
+}
+
 // getdents64 on Darwin, producing the Linux linux_dirent64 records: u64 d_ino,
 // i64 d_off, u16 d_reclen, u8 d_type, then the NUL terminated name, each record
 // padded to 8 bytes. The telldir(3) values do not identify an entry on Darwin
@@ -258,7 +357,11 @@ int64 cPosixPath::fstatAt(int64 dirfd, const char* path, int flags,
 {
     struct stat st;
     memset(&st, 0, sizeof(st));
+#ifdef __APPLE__
+    int ret = darwinFstatAt(dirfd, path, flags, &st);
+#else
     int ret = fstatat(hostDirFd(dirfd), path, &st, hostAtFlags(flags, 0));
+#endif
     if (ret < 0)
     {
         return -(int64)errno;
@@ -298,6 +401,9 @@ int64 cPosixPath::statx(int64 dirfd, const char* path, int flags, uint32 mask,
     // The raw call: no libc wrapper is needed, and buf is the kernel's struct
     return posixResult(syscall(SYS_statx, hostDirFd(dirfd), path, flags,
                                (unsigned int)mask, buf));
+#elif defined(__APPLE__)
+    (void)mask;
+    return darwinStatx(dirfd, path, flags, buf);
 #else
     (void)dirfd; (void)path; (void)flags; (void)mask; (void)buf;
     return -(int64)ENOSYS;
@@ -333,6 +439,24 @@ int64 cPosixPath::renameAt2(int64 oldDirfd, const char* oldPath, int64 newDirfd,
 #elif defined(__linux__)
     return posixResult(syscall(SYS_renameat2, hostDirFd(oldDirfd), oldPath,
                                hostDirFd(newDirfd), newPath, (unsigned int)flags));
+#elif defined(__APPLE__)
+    // Darwin renameatx_np: RENAME_EXCL (0x4) refuses an existing target and
+    // RENAME_SWAP (0x2) exchanges the two names. Other flag values are EINVAL.
+    if (flags == 0)
+    {
+        return posixResult(renameat(hostDirFd(oldDirfd), oldPath, hostDirFd(newDirfd), newPath));
+    }
+    if (flags == 1)
+    {
+        return posixResult(renameatx_np(hostDirFd(oldDirfd), oldPath, hostDirFd(newDirfd),
+                                        newPath, 0x4));
+    }
+    if (flags == 2)
+    {
+        return posixResult(renameatx_np(hostDirFd(oldDirfd), oldPath, hostDirFd(newDirfd),
+                                        newPath, 0x2));
+    }
+    return -(int64)EINVAL;
 #else
     (void)oldDirfd; (void)oldPath; (void)newDirfd; (void)newPath; (void)flags;
     return -(int64)ENOSYS;
@@ -405,6 +529,14 @@ int64 cPosixPath::utimensAt(int64 dirfd, const char* path, const int64* times,
 
 int64 cPosixPath::fchmodAt(int64 dirfd, const char* path, uint32 mode, int flags)
 {
+#ifdef __APPLE__
+    if (darwinEmptyPath(path, flags))
+    {
+        int ret = (hostDirFd(dirfd) == AT_FDCWD) ? fchmodat(AT_FDCWD, ".", (mode_t)mode, 0)
+                                                 : fchmod((int)dirfd, (mode_t)mode);
+        return posixResult(ret);
+    }
+#endif
     return posixResult(fchmodat(hostDirFd(dirfd), path, (mode_t)mode, hostAtFlags(flags, 0)));
 }
 
@@ -416,9 +548,12 @@ int64 cPosixPath::fchownAt(int64 dirfd, const char* path, int64 uid, int64 gid,
     return posixResult(fchownat(hostDirFd(dirfd), path, (uid_t)uid, (gid_t)gid, flags));
 #elif defined(__APPLE__)
     // -1 converts to (uid_t)-1 and (gid_t)-1, as on Linux
-    if ((flags & DARWIN_AT_EMPTY_PATH) != 0 && path != NULL && path[0] == '\0')
+    if (darwinEmptyPath(path, flags))
     {
-        return posixResult(fchown(hostDirFd(dirfd), (uid_t)uid, (gid_t)gid));
+        int ret = (hostDirFd(dirfd) == AT_FDCWD)
+                      ? fchownat(AT_FDCWD, ".", (uid_t)uid, (gid_t)gid, 0)
+                      : fchown((int)dirfd, (uid_t)uid, (gid_t)gid);
+        return posixResult(ret);
     }
     return posixResult(fchownat(hostDirFd(dirfd), path, (uid_t)uid, (gid_t)gid,
                                 hostAtFlags(flags, 0)));

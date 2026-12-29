@@ -78,6 +78,8 @@ class cPosixPath
 public:
     /**
      * fstatat(2). With an empty path and AT_EMPTY_PATH in flags this is fstat(2).
+     * Darwin has no AT_EMPTY_PATH: it is the same, with dirfd the descriptor
+     * (AT_FDCWD gives the working directory).
      * @return 0 or -errno; stat is filled on success.
      */
     static int64 fstatAt(int64 dirfd, const char* path, int flags,
@@ -86,6 +88,11 @@ public:
     /**
      * statx(2) through the raw system call. buf must point to 256 writable
      * bytes (struct statx). @return 0 or -errno.
+     * Darwin builds the same struct statx from fstatat(2): the basic fields
+     * and the birth time (STATX_BTIME) are filled whatever mask asks for, and
+     * stx_mask reports them (0xfff). The mount id and the direct I/O alignments
+     * are 0, and stx_rdev and stx_dev are split with major() and minor().
+     * AT_SYMLINK_NOFOLLOW and AT_EMPTY_PATH work as in fstatAt.
      */
     static int64 statx(int64 dirfd, const char* path, int flags, uint32 mask,
                        void* buf);
@@ -115,6 +122,10 @@ public:
 
     /**
      * renameat2(2) (glibc wrapper when available, else the system call).
+     * 'flags' carries the Linux values: 0, RENAME_NOREPLACE (1: an existing
+     * newPath is EEXIST) or RENAME_EXCHANGE (2: the two names are swapped).
+     * Darwin implements those through renameat(2) and renameatx_np(2)
+     * (RENAME_EXCL 0x4 and RENAME_SWAP 0x2); any other value is -EINVAL.
      * @return 0 or -errno.
      */
     static int64 renameAt2(int64 oldDirfd, const char* oldPath, int64 newDirfd,
@@ -167,7 +178,9 @@ public:
                            int flags);
 
     /**
-     * fchmodat(2). @return 0 or -errno.
+     * fchmodat(2). With AT_EMPTY_PATH (0x1000) and an empty path on Darwin this
+     * is fchmod(2) on dirfd (AT_FDCWD gives the working directory).
+     * @return 0 or -errno.
      */
     static int64 fchmodAt(int64 dirfd, const char* path, uint32 mode,
                           int flags);
@@ -176,7 +189,8 @@ public:
      * fchownat(2). 'uid' and 'gid' are host ids; -1 leaves that id unchanged.
      * 'flags' carries the Linux AT_* values (AT_SYMLINK_NOFOLLOW 0x100,
      * AT_EMPTY_PATH 0x1000). Darwin has no AT_EMPTY_PATH: with it and an empty
-     * path, fchown(2) changes dirfd itself. @return 0 or -errno.
+     * path, fchown(2) changes dirfd itself (AT_FDCWD: the working directory).
+     * @return 0 or -errno.
      */
     static int64 fchownAt(int64 dirfd, const char* path, int64 uid, int64 gid,
                           int flags);

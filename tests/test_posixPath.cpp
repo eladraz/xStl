@@ -68,7 +68,8 @@
 #define POSIX_PATH_TEST_CWD (-100)
 #define POSIX_PATH_TEST_REMOVEDIR (0x200)
 #define POSIX_PATH_TEST_RENAME_NOREPLACE (1)
-#define POSIX_PATH_TEST_STATX_SIZE (0x200)
+#define POSIX_PATH_TEST_RENAME_EXCHANGE (2)
+#define POSIX_PATH_TEST_RENAME_UNKNOWN (8)
 #define POSIX_PATH_TEST_STATX_BASIC (0x7ff)
 #define POSIX_PATH_TEST_STATX_BUF (256)
 #define POSIX_PATH_TEST_FILE_SIZE (4097)
@@ -94,6 +95,38 @@ static void createFile(const char* name, uint size)
         left -= chunk;
     }
     TESTS_ASSERT(close(fd) == 0);
+}
+
+// Writes the text to a new file with the libc
+static void writeText(const char* name, const char* text)
+{
+    int fd = open(name, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    TESTS_ASSERT(fd >= 0);
+    size_t len = strlen(text);
+    TESTS_ASSERT(write(fd, text, len) == (ssize_t)len);
+    TESTS_ASSERT(close(fd) == 0);
+}
+
+// Reads a file with the libc into buf (NUL terminated, at most size - 1 bytes)
+static void readText(const char* name, char* buf, uint size)
+{
+    memset(buf, 0, size);
+    int fd = open(name, O_RDONLY);
+    TESTS_ASSERT(fd >= 0);
+    ssize_t n = read(fd, buf, size - 1);
+    TESTS_ASSERT(n >= 0);
+    TESTS_ASSERT(close(fd) == 0);
+}
+
+// Little-endian unsigned field of 'n' bytes at 'offset' in a struct statx record
+static uint64 readField(const unsigned char* record, uint offset, uint n)
+{
+    uint64 value = 0;
+    for (uint i = 0; i < n; i++)
+    {
+        value |= (uint64)record[offset + i] << (8 * i);
+    }
+    return value;
 }
 
 // Lists a directory through getdents64 in pieces of 'bufSize' bytes. Counts the
@@ -162,15 +195,15 @@ public:
         // Missing names report ENOENT
         TESTS_ASSERT(cPosixPath::fstatAt(POSIX_PATH_TEST_CWD, "pp_missing", 0, st) == -ENOENT);
 
-#if defined(__linux__)
-        // AT_EMPTY_PATH on an open descriptor is fstat
+        // AT_EMPTY_PATH on an open descriptor is fstat; without the flag an empty name is ENOENT
         int dirfd = open("pp_dir", O_RDONLY | O_DIRECTORY);
         TESTS_ASSERT(dirfd >= 0);
         cPosixStat viaFd;
-        TESTS_ASSERT(cPosixPath::fstatAt(dirfd, "", AT_EMPTY_PATH, viaFd) == 0);
+        TESTS_ASSERT(cPosixPath::fstatAt(dirfd, "", POSIX_PATH_TEST_EMPTY_PATH, viaFd) == 0);
         TESTS_ASSERT(viaFd.ino == st.ino);
+        TESTS_ASSERT(S_ISDIR(viaFd.mode));
+        TESTS_ASSERT(cPosixPath::fstatAt(dirfd, "", 0, viaFd) == -ENOENT);
         TESTS_ASSERT(close(dirfd) == 0);
-#endif
 
         TESTS_ASSERT(cPosixPath::unlinkAt(POSIX_PATH_TEST_CWD, "pp_dir", POSIX_PATH_TEST_REMOVEDIR) == 0);
         TESTS_ASSERT(cPosixPath::unlinkAt(POSIX_PATH_TEST_CWD, "pp_dir", POSIX_PATH_TEST_REMOVEDIR) == -ENOENT);
@@ -192,27 +225,58 @@ public:
         TESTS_ASSERT(S_ISREG(st.mode));
         TESTS_ASSERT(st.size == POSIX_PATH_TEST_FILE_SIZE);
 
-#if defined(__linux__)
-        // statx fills the kernel record; stx_mask is its first u32
+        // statx: the fields of the 256-byte struct statx at their fixed offsets
         unsigned char sx[POSIX_PATH_TEST_STATX_BUF];
         memset(sx, 0, sizeof(sx));
         TESTS_ASSERT(cPosixPath::statx(POSIX_PATH_TEST_CWD, "pp_file", 0,
                                        POSIX_PATH_TEST_STATX_BASIC, sx) == 0);
-        uint32 mask = (uint32)sx[0] | ((uint32)sx[1] << 8) |
-                      ((uint32)sx[2] << 16) | ((uint32)sx[3] << 24);
-        TESTS_ASSERT((mask & POSIX_PATH_TEST_STATX_SIZE) != 0);
-        // stx_size sits at offset 40 (u64)
-        uint64 sxSize = 0;
-        for (uint i = 0; i < 8; i++)
-        {
-            sxSize |= (uint64)sx[40 + i] << (8 * i);
-        }
-        TESTS_ASSERT(sxSize == POSIX_PATH_TEST_FILE_SIZE);
+        TESTS_ASSERT((readField(sx, 0, 4) & POSIX_PATH_TEST_STATX_BASIC) == POSIX_PATH_TEST_STATX_BASIC);
+        TESTS_ASSERT(readField(sx, 16, 4) == 1);                        // stx_nlink
+        TESTS_ASSERT(readField(sx, 20, 4) == (uint64)getuid());         // stx_uid
+        TESTS_ASSERT((readField(sx, 28, 2) & S_IFMT) == S_IFREG);       // stx_mode
+        TESTS_ASSERT(readField(sx, 40, 8) == POSIX_PATH_TEST_FILE_SIZE); // stx_size
+        TESTS_ASSERT(readField(sx, 32, 8) == st.ino);                   // stx_ino
+        // stx_mtime (offset 112: i64 seconds, u32 nanoseconds) is within 5 s of now
+        int64 mtimeSec = (int64)readField(sx, 112, 8);
+        int64 nowSec = (int64)time(NULL);
+        TESTS_ASSERT(mtimeSec >= nowSec - 5 && mtimeSec <= nowSec + 5);
+
+        // A symbolic link: followed by default, reported as itself with AT_SYMLINK_NOFOLLOW
+        TESTS_ASSERT(cPosixPath::symlinkAt("pp_file", POSIX_PATH_TEST_CWD, "pp_file_link") == 0);
+        TESTS_ASSERT(cPosixPath::statx(POSIX_PATH_TEST_CWD, "pp_file_link", 0,
+                                       POSIX_PATH_TEST_STATX_BASIC, sx) == 0);
+        TESTS_ASSERT((readField(sx, 28, 2) & S_IFMT) == S_IFREG);
+        TESTS_ASSERT(cPosixPath::statx(POSIX_PATH_TEST_CWD, "pp_file_link",
+                                       POSIX_PATH_TEST_SYMLINK_NOFOLLOW,
+                                       POSIX_PATH_TEST_STATX_BASIC, sx) == 0);
+        TESTS_ASSERT((readField(sx, 28, 2) & S_IFMT) == S_IFLNK);
+        TESTS_ASSERT(cPosixPath::unlinkAt(POSIX_PATH_TEST_CWD, "pp_file_link", 0) == 0);
+
+        // AT_EMPTY_PATH on an open descriptor, and a missing name
+        int fileFd = open("pp_file", O_RDONLY);
+        TESTS_ASSERT(fileFd >= 0);
+        TESTS_ASSERT(cPosixPath::statx(fileFd, "", POSIX_PATH_TEST_EMPTY_PATH,
+                                       POSIX_PATH_TEST_STATX_BASIC, sx) == 0);
+        TESTS_ASSERT(readField(sx, 40, 8) == POSIX_PATH_TEST_FILE_SIZE);
+        TESTS_ASSERT(readField(sx, 32, 8) == st.ino);
+
+        // fchmodAt with AT_EMPTY_PATH changes the descriptor's file; the name sees it.
+        // Darwin does fchmod(2) on the descriptor. On Linux the glibc fchmodat(2)
+        // may refuse AT_EMPTY_PATH (-EINVAL, as this host does), and that stays as is.
+#if defined(__APPLE__)
+        TESTS_ASSERT(cPosixPath::fchmodAt(fileFd, "", 0600, POSIX_PATH_TEST_EMPTY_PATH) == 0);
+        TESTS_ASSERT(cPosixPath::fstatAt(fileFd, "", POSIX_PATH_TEST_EMPTY_PATH, st) == 0);
+        TESTS_ASSERT((st.mode & 07777) == 0600);
 #else
-        unsigned char sx[POSIX_PATH_TEST_STATX_BUF];
-        TESTS_ASSERT(cPosixPath::statx(POSIX_PATH_TEST_CWD, "pp_file", 0,
-                                       POSIX_PATH_TEST_STATX_BASIC, sx) == -ENOSYS);
+        int64 emptyChmod = cPosixPath::fchmodAt(fileFd, "", 0600, POSIX_PATH_TEST_EMPTY_PATH);
+        TESTS_ASSERT(emptyChmod == 0 || emptyChmod == -EINVAL);
 #endif
+        TESTS_ASSERT(cPosixPath::fchmodAt(POSIX_PATH_TEST_CWD, "pp_file", 0640, 0) == 0);
+        TESTS_ASSERT(cPosixPath::fstatAt(POSIX_PATH_TEST_CWD, "pp_file", 0, st) == 0);
+        TESTS_ASSERT((st.mode & 07777) == 0640);
+        TESTS_ASSERT(close(fileFd) == 0);
+        TESTS_ASSERT(cPosixPath::statx(POSIX_PATH_TEST_CWD, "pp_missing_statx", 0,
+                                       POSIX_PATH_TEST_STATX_BASIC, sx) == -ENOENT);
 
         // Times: utimensAt sets the modification time, fstatAt reads it back
         int64 times[4] = { POSIX_PATH_TEST_MTIME, 0,
@@ -235,31 +299,52 @@ public:
         createFile("pp_a", 1);
         createFile("pp_b", 1);
 
-#if defined(__linux__)
-        // RENAME_NOREPLACE refuses an existing target
+        // RENAME_NOREPLACE refuses an existing target; a free target is renamed
         TESTS_ASSERT(cPosixPath::renameAt2(POSIX_PATH_TEST_CWD, "pp_a",
                                            POSIX_PATH_TEST_CWD, "pp_b",
                                            POSIX_PATH_TEST_RENAME_NOREPLACE) == -EEXIST);
         TESTS_ASSERT(cPosixPath::renameAt2(POSIX_PATH_TEST_CWD, "pp_a",
                                            POSIX_PATH_TEST_CWD, "pp_c",
                                            POSIX_PATH_TEST_RENAME_NOREPLACE) == 0);
-#else
-        TESTS_ASSERT(cPosixPath::renameAt2(POSIX_PATH_TEST_CWD, "pp_a",
-                                           POSIX_PATH_TEST_CWD, "pp_c",
-                                           0) == -ENOSYS);
-        TESTS_ASSERT(rename("pp_a", "pp_c") == 0);
-#endif
+        // Flags 0 is a plain rename
+        TESTS_ASSERT(cPosixPath::renameAt2(POSIX_PATH_TEST_CWD, "pp_c",
+                                           POSIX_PATH_TEST_CWD, "pp_d", 0) == 0);
+        TESTS_ASSERT(cPosixPath::renameAt2(POSIX_PATH_TEST_CWD, "pp_c",
+                                           POSIX_PATH_TEST_CWD, "pp_e", 0) == -ENOENT);
+
+        // RENAME_EXCHANGE swaps the contents of two names
+        writeText("pp_x", "one");
+        writeText("pp_y", "two");
+        TESTS_ASSERT(cPosixPath::renameAt2(POSIX_PATH_TEST_CWD, "pp_x",
+                                           POSIX_PATH_TEST_CWD, "pp_y",
+                                           POSIX_PATH_TEST_RENAME_EXCHANGE) == 0);
+        char text[16];
+        readText("pp_x", text, sizeof(text));
+        TESTS_ASSERT(strcmp(text, "two") == 0);
+        readText("pp_y", text, sizeof(text));
+        TESTS_ASSERT(strcmp(text, "one") == 0);
+
+        // Unknown flags, and the two exclusive flags together, are EINVAL
+        TESTS_ASSERT(cPosixPath::renameAt2(POSIX_PATH_TEST_CWD, "pp_x",
+                                           POSIX_PATH_TEST_CWD, "pp_z",
+                                           POSIX_PATH_TEST_RENAME_UNKNOWN) == -EINVAL);
+        TESTS_ASSERT(cPosixPath::renameAt2(POSIX_PATH_TEST_CWD, "pp_x",
+                                           POSIX_PATH_TEST_CWD, "pp_y",
+                                           POSIX_PATH_TEST_RENAME_NOREPLACE |
+                                           POSIX_PATH_TEST_RENAME_EXCHANGE) == -EINVAL);
 
         // Symbolic link: readlinkAt returns the target without a NUL
-        TESTS_ASSERT(cPosixPath::symlinkAt("pp_c", POSIX_PATH_TEST_CWD, "pp_link") == 0);
+        TESTS_ASSERT(cPosixPath::symlinkAt("pp_d", POSIX_PATH_TEST_CWD, "pp_link") == 0);
         char target[64];
         int64 n = cPosixPath::readlinkAt(POSIX_PATH_TEST_CWD, "pp_link", target, sizeof(target));
         TESTS_ASSERT(n == 4);
-        TESTS_ASSERT(memcmp(target, "pp_c", 4) == 0);
+        TESTS_ASSERT(memcmp(target, "pp_d", 4) == 0);
 
         TESTS_ASSERT(cPosixPath::unlinkAt(POSIX_PATH_TEST_CWD, "pp_link", 0) == 0);
-        TESTS_ASSERT(cPosixPath::unlinkAt(POSIX_PATH_TEST_CWD, "pp_c", 0) == 0);
+        TESTS_ASSERT(cPosixPath::unlinkAt(POSIX_PATH_TEST_CWD, "pp_d", 0) == 0);
         TESTS_ASSERT(cPosixPath::unlinkAt(POSIX_PATH_TEST_CWD, "pp_b", 0) == 0);
+        TESTS_ASSERT(cPosixPath::unlinkAt(POSIX_PATH_TEST_CWD, "pp_x", 0) == 0);
+        TESTS_ASSERT(cPosixPath::unlinkAt(POSIX_PATH_TEST_CWD, "pp_y", 0) == 0);
 #else
         char buf[16];
         TESTS_EXCEPTION(cPosixPath::readlinkAt(POSIX_PATH_TEST_CWD, "x", buf, sizeof(buf)));
