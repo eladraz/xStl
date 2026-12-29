@@ -9,6 +9,7 @@ endif
 lib_LTLIBRARIES = libxstl_os.la
 
 libxstl_os_la_SOURCES = filename.cpp lockable.cpp osrand.cpp threadedClass.cpp fragmentsDescriptor.cpp lock.cpp  \
+                        processorFeatures.cpp x86ProcessorFeatures.cpp \
                         os.cpp streamMemoryAccesser.cpp thread.cpp threadUnsafeMemoryAccesser.cpp virtualMemoryAccesser.cpp \
                         dynamicLibrary.cpp
 libxstl_os_la_CFLAGS = $(CFLAGS_XSTL_COMMON) $(DBGFLAGS) $(AM_CFLAGS)

@@ -231,6 +231,12 @@
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\winProcessorFeatures.cpp">
       <Filter>Source Files\os\winOS</Filter>
     </ClCompile>
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\processorFeatures.cpp">
+      <Filter>Source Files\os</Filter>
+    </ClCompile>
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\x86ProcessorFeatures.cpp">
+      <Filter>Source Files\os</Filter>
+    </ClCompile>
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\winVirtualMemory.cpp">
       <Filter>Source Files\os\winOS</Filter>
     </ClCompile>
@@ -623,6 +629,9 @@
       <Filter>Header Files\os.h</Filter>
     </ClInclude>
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\processorFeatures.h">
+      <Filter>Header Files\os.h</Filter>
+    </ClInclude>
+    <ClInclude Include="$(XSTL_PATH)\Source\xStl\os\processorFeaturesDetail.h">
       <Filter>Header Files\os.h</Filter>
     </ClInclude>
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\virtualMemory.h">

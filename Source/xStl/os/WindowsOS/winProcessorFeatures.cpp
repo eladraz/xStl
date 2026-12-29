@@ -37,139 +37,101 @@
 /*
  * winProcessorFeatures.cpp
  *
- * Windows implementation of cProcessorFeatures. ARM64 atomics come from
- * IsProcessorFeaturePresent (atomics and RCPC); x86 features come from CPUID
- * leaf 1. Windows has no API for the ARM64 FP16 feature, so it reports false.
+ * Windows implementation of the platform part of cProcessorFeatures. The ARM64
+ * features come from IsProcessorFeaturePresent. The x86 features come from
+ * CPUID and XGETBV, in x86ProcessorFeatures.cpp. Windows has no API for the
+ * ARM64 FP16 feature, the ARM64 SVE vector length, the ARM32 features, or
+ * RISC-V, so those report false here.
  *
  * Author: Elad Raz <e@eladraz.com>
  */
 #include "xStl/types.h"
 #include "xStl/os/processorFeatures.h"
+#include "../processorFeaturesDetail.h"
 
 #include <windows.h>
 
-#if defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))
-    #include <intrin.h>
-#elif defined(__GNUC__) && (defined(__i386__) || defined(__x86_64__))
-    #include <cpuid.h>
-#endif
-
 #if defined(_M_ARM64)
-    // Feature number of the ARMv8.1 atomic instructions for
-    // IsProcessorFeaturePresent, as in winnt.h. Defined here for SDKs that
-    // predate it.
+    // Feature numbers of IsProcessorFeaturePresent, as in winnt.h. Defined
+    // here for SDKs that predate them. Only the ones listed are used.
+    #ifndef PF_ARM_V8_INSTRUCTIONS_AVAILABLE
+        #define PF_ARM_V8_INSTRUCTIONS_AVAILABLE 29
+    #endif
+    #ifndef PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE
+        #define PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE 30
+    #endif
+    #ifndef PF_ARM_V8_CRC32_INSTRUCTIONS_AVAILABLE
+        #define PF_ARM_V8_CRC32_INSTRUCTIONS_AVAILABLE 31
+    #endif
     #ifndef PF_ARM_V81_ATOMIC_INSTRUCTIONS_AVAILABLE
         #define PF_ARM_V81_ATOMIC_INSTRUCTIONS_AVAILABLE 34
     #endif
-    // The same for the ARMv8.3 load-acquire (RCPC) instructions
+    #ifndef PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE
+        #define PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE 43
+    #endif
+    #ifndef PF_ARM_V83_JSCVT_INSTRUCTIONS_AVAILABLE
+        #define PF_ARM_V83_JSCVT_INSTRUCTIONS_AVAILABLE 44
+    #endif
     #ifndef PF_ARM_V83_LRCPC_INSTRUCTIONS_AVAILABLE
         #define PF_ARM_V83_LRCPC_INSTRUCTIONS_AVAILABLE 45
+    #endif
+    #ifndef PF_ARM_SVE_INSTRUCTIONS_AVAILABLE
+        #define PF_ARM_SVE_INSTRUCTIONS_AVAILABLE 46
+    #endif
+    #ifndef PF_ARM_SVE2_INSTRUCTIONS_AVAILABLE
+        #define PF_ARM_SVE2_INSTRUCTIONS_AVAILABLE 47
     #endif
 #endif
 
 namespace {
 
-// Number of entries of cProcessorFeatures::Feature. ARM64_ATOMICS is the first
-// value and X86_POPCNT the last one.
-const int FEATURE_COUNT = cProcessorFeatures::X86_POPCNT + 1;
-
-// Reads CPUID leaf 1 ECX. Returns false if the processor has no CPUID.
-#if defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))
-bool readCpuidLeaf1Ecx(unsigned int& ecx)
-{
-    int regs[4] = { 0, 0, 0, 0 };
-    __cpuid(regs, 1);
-    ecx = (unsigned int)regs[2];
-    return true;
-}
-#elif defined(__GNUC__) && (defined(__i386__) || defined(__x86_64__))
-bool readCpuidLeaf1Ecx(unsigned int& ecx)
-{
-    unsigned int eax = 0, ebx = 0, edx = 0;
-    if (__get_cpuid(1, &eax, &ebx, &ecx, &edx) == 0)
-        return false;
-    return true;
-}
-#endif
-
-#if (defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))) || \
-    (defined(__GNUC__) && (defined(__i386__) || defined(__x86_64__)))
-// True when the operating system saves the AVX state (OSXSAVE in CPUID leaf 1
-// ECX, and XCR0 enabling the SSE and AVX state). The VEX encoded instructions
-// of FMA3 fault without it, whatever CPUID reports.
-bool operatingSystemSavesAvx(unsigned int ecx)
-{
-    if ((ecx & (1u << 27)) == 0)
-        return false;
-#if defined(_MSC_VER)
-    return (((unsigned int)_xgetbv(0)) & 6u) == 6u;
-#else
-    unsigned int low = 0, high = 0;
-    __asm__ volatile("xgetbv" : "=a"(low), "=d"(high) : "c"(0));
-    return (low & 6u) == 6u;
-#endif
-}
-#endif
-
-// Detects one feature on the host. Features of another architecture, and
-// features this file does not know how to detect, are false.
-bool detectFeature(cProcessorFeatures::Feature feature)
-{
-    switch (feature)
-    {
 #if defined(_M_ARM64)
-    case cProcessorFeatures::ARM64_ATOMICS:
-        return IsProcessorFeaturePresent(PF_ARM_V81_ATOMIC_INSTRUCTIONS_AVAILABLE) != FALSE;
-    case cProcessorFeatures::ARM64_RCPC:
-        return IsProcessorFeaturePresent(PF_ARM_V83_LRCPC_INSTRUCTIONS_AVAILABLE) != FALSE;
-#endif
-
-#if (defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))) || \
-    (defined(__GNUC__) && (defined(__i386__) || defined(__x86_64__)))
-    case cProcessorFeatures::X86_SSE41:
-    case cProcessorFeatures::X86_FMA3:
-    case cProcessorFeatures::X86_POPCNT:
-    {
-        unsigned int ecx = 0;
-        if (!readCpuidLeaf1Ecx(ecx))
-            return false;
-        if (feature == cProcessorFeatures::X86_SSE41)
-            return (ecx & (1u << 19)) != 0;
-        if (feature == cProcessorFeatures::X86_FMA3)
-            return ((ecx & (1u << 12)) != 0) && operatingSystemSavesAvx(ecx);
-        return (ecx & (1u << 23)) != 0;
-    }
-#endif
-
-    default:
-        // ARM64_FP16 has no Windows API, so it is false
-        return false;
-    }
+// Asks IsProcessorFeaturePresent for one feature number
+bool isFeaturePresent(DWORD feature)
+{
+    return IsProcessorFeaturePresent(feature) != FALSE;
 }
 
-// The detected value of every feature, filled once on first use
-struct cFeatureTable
+// Detects the AArch64 features that the Windows API names. The crypto flag
+// covers the AES, PMULL, SHA1 and SHA2 instructions of the crypto extension.
+// The ARMv8 flag is used for the floating-point and Advanced SIMD features,
+// which the AArch64 profile of ARMv8 makes mandatory. The other features
+// (FP16, SHA3, SHA512, SM3, SM4, BF16, I8MM, BTI, MTE, PAuth, DPB, RNG,
+// SB, SSBS, SME, and the SVE ones except SVE and SVE2) have no flag in this
+// API, so they stay false.
+void detectArm64Windows(cProcessorDetection& d)
 {
-    cFeatureTable()
-    {
-        for (int i = 0; i < FEATURE_COUNT; i++)
-            m_supported[i] = detectFeature((cProcessorFeatures::Feature)i);
-    }
-
-    bool m_supported[FEATURE_COUNT];
-};
+    d.setIf(cProcessorFeatures::ARM64_FP, isFeaturePresent(PF_ARM_V8_INSTRUCTIONS_AVAILABLE));
+    d.setIf(cProcessorFeatures::ARM64_ASIMD, isFeaturePresent(PF_ARM_V8_INSTRUCTIONS_AVAILABLE));
+    d.setIf(cProcessorFeatures::ARM64_ATOMICS, isFeaturePresent(PF_ARM_V81_ATOMIC_INSTRUCTIONS_AVAILABLE));
+    d.setIf(cProcessorFeatures::ARM64_RCPC, isFeaturePresent(PF_ARM_V83_LRCPC_INSTRUCTIONS_AVAILABLE));
+    d.setIf(cProcessorFeatures::ARM64_DOTPROD, isFeaturePresent(PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE));
+    d.setIf(cProcessorFeatures::ARM64_JSCVT, isFeaturePresent(PF_ARM_V83_JSCVT_INSTRUCTIONS_AVAILABLE));
+    d.setIf(cProcessorFeatures::ARM64_AES, isFeaturePresent(PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE));
+    d.setIf(cProcessorFeatures::ARM64_PMULL, isFeaturePresent(PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE));
+    d.setIf(cProcessorFeatures::ARM64_SHA1, isFeaturePresent(PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE));
+    d.setIf(cProcessorFeatures::ARM64_SHA2, isFeaturePresent(PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE));
+    d.setIf(cProcessorFeatures::ARM64_CRC32, isFeaturePresent(PF_ARM_V8_CRC32_INSTRUCTIONS_AVAILABLE));
+    d.setIf(cProcessorFeatures::ARM64_SVE, isFeaturePresent(PF_ARM_SVE_INSTRUCTIONS_AVAILABLE));
+    d.setIf(cProcessorFeatures::ARM64_SVE2, isFeaturePresent(PF_ARM_SVE2_INSTRUCTIONS_AVAILABLE));
+    // The SVE vector length has no API here, so m_sveBytes stays 0
+}
+#endif
 
 } // anonymous namespace
 
-bool cProcessorFeatures::isSupported(Feature feature)
+void detectHostProcessorFeatures(cProcessorDetection& detection)
 {
-    // Function-local static: initialised once, thread-safe on C++11 compilers
-    static const cFeatureTable table;
+#if defined(XSTL_PF_X86_HOST)
+    detectX86ProcessorFeatures(detection);
+#endif
 
-    int index = (int)feature;
-    if (index < 0 || index >= FEATURE_COUNT)
-        return false;
-    return table.m_supported[index];
+#if defined(_M_ARM64)
+    detectArm64Windows(detection);
+#endif
+
+    // ARM32 and RISC-V have no Windows host in this build; ARM64 FP16 has no
+    // API, so it is left false.
 }
 
 #endif // WIN32

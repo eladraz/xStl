@@ -44,7 +44,9 @@
  * @details The answer describes what the processor implements. It does not
  *    say whether the operating system has enabled the register state of an
  *    extension (for example the AVX state of XSAVE), so a caller that needs
- *    such a state must check that separately.
+ *    such a state must check that separately. The x86 AVX, AVX2, FMA3, F16C
+ *    and AVX-512 features are the exception: they report false when the
+ *    operating system does not save the state they use.
  *
  *    Features of another architecture always report false: the ARM64 features
  *    are false on x86 hosts and the X86 features are false on ARM64 hosts.
@@ -60,10 +62,36 @@
  * @details The results are detected once and cached for the life of the
  *    process. The class holds no state; it is only used through its static
  *    methods.
+ *
+ *    The feature names returned by getName() are stable ASCII identifiers in
+ *    the form "architecture.extension", for example "x86.sse4.2",
+ *    "arm64.lse" or "riscv.zbb".
  */
 class cProcessorFeatures {
 public:
-    /** The features that can be queried. */
+    /** The instruction set architectures known to this class. */
+    enum Architecture {
+        /** The architecture is not one of the known ones. */
+        ARCH_UNKNOWN,
+        /** 32 bit x86 (IA-32). */
+        ARCH_X86,
+        /** 64 bit x86 (AMD64, Intel 64). */
+        ARCH_X86_64,
+        /** 32 bit ARM (ARMv7 and later in AArch32 state). */
+        ARCH_ARM32,
+        /** 64 bit ARM (AArch64). */
+        ARCH_ARM64,
+        /** 32 bit RISC-V. */
+        ARCH_RISCV32,
+        /** 64 bit RISC-V. */
+        ARCH_RISCV64
+    };
+
+    /**
+     * The features that can be queried. The first six values keep their
+     * numbers from earlier releases; the others follow them. The last value
+     * is X86_CLWB.
+     */
     enum Feature {
         /** The ARMv8.1 atomic instructions (FEAT_LSE: CAS, LDADD, SWP, ...). */
         ARM64_ATOMICS,
@@ -76,7 +104,227 @@ public:
         /** The three-operand fused multiply-add instructions (CPUID.1:ECX bit 12). */
         X86_FMA3,
         /** The POPCNT instruction (CPUID.1:ECX bit 23). */
-        X86_POPCNT
+        X86_POPCNT,
+
+        /** The floating-point instructions of AArch64 (FEAT_FP). */
+        ARM64_FP,
+        /** The Advanced SIMD (NEON) instructions of AArch64 (FEAT_AdvSIMD). */
+        ARM64_ASIMD,
+        /** The integer dot product instructions (FEAT_DotProd). */
+        ARM64_DOTPROD,
+        /** The 8-bit integer matrix multiply instructions (FEAT_I8MM). */
+        ARM64_I8MM,
+        /** The BFloat16 instructions (FEAT_BF16). */
+        ARM64_BF16,
+        /** The LSE2 atomicity and ordering guarantees (FEAT_LSE2). */
+        ARM64_LSE2,
+        /** The RCPC2 load-acquire and store-release with immediate offsets (FEAT_LRCPC2). */
+        ARM64_RCPC2,
+        /** The JavaScript convert instruction FJCVTZS (FEAT_JSCVT). */
+        ARM64_JSCVT,
+        /** The complex number instructions FCMLA and FCADD (FEAT_FCMA). */
+        ARM64_FCMA,
+        /** The FRINT32/FRINT64 rounding instructions (FEAT_FRINTTS). */
+        ARM64_FRINTTS,
+        /** The flag manipulation instructions CFINV, RMIF, SETF (FEAT_FlagM). */
+        ARM64_FLAGM,
+        /** The second flag manipulation extension, AXFLAG and XAFLAG (FEAT_FlagM2). */
+        ARM64_FLAGM2,
+        /** The AES instructions (FEAT_AES). */
+        ARM64_AES,
+        /** The 64 bit polynomial multiply PMULL and PMULL2 (FEAT_PMULL). */
+        ARM64_PMULL,
+        /** The SHA1 instructions (FEAT_SHA1). */
+        ARM64_SHA1,
+        /** The SHA256 instructions (FEAT_SHA256). */
+        ARM64_SHA2,
+        /** The SHA3 instructions (FEAT_SHA3). */
+        ARM64_SHA3,
+        /** The SHA512 instructions (FEAT_SHA512). */
+        ARM64_SHA512,
+        /** The SM3 instructions (FEAT_SM3). */
+        ARM64_SM3,
+        /** The SM4 instructions (FEAT_SM4). */
+        ARM64_SM4,
+        /** The CRC32 instructions (FEAT_CRC32). */
+        ARM64_CRC32,
+        /** The Scalable Vector Extension (FEAT_SVE). See getArm64SveVectorBytes(). */
+        ARM64_SVE,
+        /** The Scalable Vector Extension 2 (FEAT_SVE2). */
+        ARM64_SVE2,
+        /** The Scalable Matrix Extension (FEAT_SME). */
+        ARM64_SME,
+        /** The branch target identification (FEAT_BTI). */
+        ARM64_BTI,
+        /** The pointer authentication instructions (FEAT_PAuth). */
+        ARM64_PAUTH,
+        /** The memory tagging extension (FEAT_MTE). */
+        ARM64_MTE,
+        /** The DC CVAP instruction, data cache clean to the persistence point (FEAT_DPB). */
+        ARM64_DCPOP,
+        /** The DC CVADP instruction (FEAT_DPB2). */
+        ARM64_DPB2,
+        /** The random number instructions RNDR and RNDRRS (FEAT_RNG). */
+        ARM64_RNG,
+        /** The speculation barrier SB instruction (FEAT_SB). */
+        ARM64_SB,
+        /** The speculative store bypass safe bit, PSTATE.SSBS (FEAT_SSBS). */
+        ARM64_SSBS,
+
+        /** The AArch32 Advanced SIMD (NEON) instructions. */
+        ARM32_NEON,
+        /** The VFPv3 floating-point unit. */
+        ARM32_VFPV3,
+        /** The VFPv4 floating-point unit (fused multiply-add). */
+        ARM32_VFPV4,
+        /** The integer divide instruction in the ARM instruction set. */
+        ARM32_IDIV_ARM,
+        /** The integer divide instruction in the Thumb instruction set. */
+        ARM32_IDIV_THUMB,
+        /** The CRC32 instructions of AArch32. */
+        ARM32_CRC32,
+        /** The AES instructions of AArch32. */
+        ARM32_AES,
+        /** The 64 bit polynomial multiply of AArch32. */
+        ARM32_PMULL,
+        /** The SHA1 instructions of AArch32. */
+        ARM32_SHA1,
+        /** The SHA256 instructions of AArch32. */
+        ARM32_SHA2,
+
+        /** The RISC-V base integer instruction set (the I letter). */
+        RISCV_I,
+        /** The RISC-V integer multiplication and division (the M letter). */
+        RISCV_M,
+        /** The RISC-V atomic instructions (the A letter). */
+        RISCV_A,
+        /** The RISC-V single-precision floating-point (the F letter). */
+        RISCV_F,
+        /** The RISC-V double-precision floating-point (the D letter). */
+        RISCV_D,
+        /** The RISC-V quad-precision floating-point (the Q letter). */
+        RISCV_Q,
+        /** The RISC-V compressed instructions (the C letter). */
+        RISCV_C,
+        /** The RISC-V vector extension (the V letter). See getRiscvVectorBytes(). */
+        RISCV_V,
+        /** The address generation bit manipulation instructions (Zba). */
+        RISCV_ZBA,
+        /** The basic bit manipulation instructions (Zbb). */
+        RISCV_ZBB,
+        /** The carry-less multiplication instructions (Zbc). */
+        RISCV_ZBC,
+        /** The single-bit instructions (Zbs). */
+        RISCV_ZBS,
+        /** The conditional integer operations (Zicond). */
+        RISCV_ZICOND,
+        /** The half-precision floating-point (Zfh). */
+        RISCV_ZFH,
+        /** The minimal half-precision floating-point (Zfhmin). */
+        RISCV_ZFHMIN,
+        /** The additional floating-point instructions (Zfa). */
+        RISCV_ZFA,
+        /** The cache block management instructions (Zicbom). Always false: no bit is read for it. */
+        RISCV_ZICBOM,
+        /** The cache block zero instruction (Zicboz). */
+        RISCV_ZICBOZ,
+        /** The base counters and timers (Zicntr). Always false: no bit is read for it. */
+        RISCV_ZICNTR,
+        /** The hardware performance counters (Zihpm). Always false: no bit is read for it. */
+        RISCV_ZIHPM,
+        /** The pause hint (Zihintpause). */
+        RISCV_ZIHINTPAUSE,
+        /** The atomic compare-and-swap instructions (Zacas). */
+        RISCV_ZACAS,
+        /** The wait-on-reservation-set instructions (Zawrs). Always false: no bit is read for it. */
+        RISCV_ZAWRS,
+        /** The vector basic bit manipulation instructions (Zvbb). */
+        RISCV_ZVBB,
+        /** The vector carry-less multiplication instructions (Zvbc). */
+        RISCV_ZVBC,
+        /** The vector AES encryption and decryption instructions (Zvkned). */
+        RISCV_ZVKNED,
+        /** The vector SHA-2 instructions with 256-bit elements (Zvknha). */
+        RISCV_ZVKNHA,
+        /** The vector SHA-2 instructions with 256 and 512-bit elements (Zvknhb). */
+        RISCV_ZVKNHB,
+        /** The vector half-precision floating-point (Zvfh). */
+        RISCV_ZVFH,
+
+        /** The SSE2 instructions of x86 (CPUID.1:EDX bit 26). */
+        X86_SSE2,
+        /** The SSE3 instructions of x86 (CPUID.1:ECX bit 0). */
+        X86_SSE3,
+        /** The SSSE3 instructions of x86 (CPUID.1:ECX bit 9). */
+        X86_SSSE3,
+        /** The SSE4.2 instructions of x86 (CPUID.1:ECX bit 20). */
+        X86_SSE42,
+        /** The AVX instructions (CPUID.1:ECX bit 28); needs the OS-enabled AVX state. */
+        X86_AVX,
+        /** The AVX2 instructions (CPUID.7.0:EBX bit 5); needs the OS-enabled AVX state. */
+        X86_AVX2,
+        /** The AVX-512 foundation instructions (CPUID.7.0:EBX bit 16); needs the OS AVX-512 state. */
+        X86_AVX512F,
+        /** The AVX-512 conflict detection (CPUID.7.0:EBX bit 28); needs the OS AVX-512 state. */
+        X86_AVX512CD,
+        /** The AVX-512 byte and word instructions (CPUID.7.0:EBX bit 30); needs the OS AVX-512 state. */
+        X86_AVX512BW,
+        /** The AVX-512 doubleword and quadword instructions (CPUID.7.0:EBX bit 17); needs OS AVX-512. */
+        X86_AVX512DQ,
+        /** The AVX-512 vector length extensions (CPUID.7.0:EBX bit 31); needs the OS AVX-512 state. */
+        X86_AVX512VL,
+        /** The AVX-512 vector neural network instructions (CPUID.7.0:ECX bit 11); needs the OS AVX-512 state. */
+        X86_AVX512VNNI,
+        /** The AVX-512 BFloat16 instructions (CPUID.7.1:EAX bit 5); needs the OS AVX-512 state. */
+        X86_AVX512BF16,
+        /** The AVX-512 half-precision instructions (CPUID.7.0:EDX bit 23); needs the OS AVX-512 state. */
+        X86_AVX512FP16,
+        /** The AVX-VNNI instructions (CPUID.7.1:EAX bit 4); needs the OS-enabled AVX state. */
+        X86_AVXVNNI,
+        /** The AVX10 converged vector instructions (CPUID.7.1:EDX bit 19); needs the OS-enabled AVX state. */
+        X86_AVX10,
+        /** The half-precision conversion instructions (CPUID.1:ECX bit 29); needs the OS-enabled AVX state. */
+        X86_F16C,
+        /** The BMI1 bit manipulation instructions (CPUID.7.0:EBX bit 3). */
+        X86_BMI1,
+        /** The BMI2 bit manipulation instructions (CPUID.7.0:EBX bit 8). */
+        X86_BMI2,
+        /** The LZCNT instruction (CPUID.80000001h:ECX bit 5). */
+        X86_LZCNT,
+        /** The ADCX and ADOX instructions (CPUID.7.0:EBX bit 19). */
+        X86_ADX,
+        /** The MOVBE instruction (CPUID.1:ECX bit 22). */
+        X86_MOVBE,
+        /** The AES-NI instructions (CPUID.1:ECX bit 25). */
+        X86_AES,
+        /** The PCLMULQDQ instruction (CPUID.1:ECX bit 1). */
+        X86_PCLMULQDQ,
+        /** The SHA extensions (CPUID.7.0:EBX bit 29). */
+        X86_SHA,
+        /** The vector AES instructions (CPUID.7.0:ECX bit 9). */
+        X86_VAES,
+        /** The vector PCLMULQDQ instruction (CPUID.7.0:ECX bit 10). */
+        X86_VPCLMULQDQ,
+        /** The Galois field instructions (CPUID.7.0:ECX bit 8). */
+        X86_GFNI,
+        /** The RDRAND instruction (CPUID.1:ECX bit 30). */
+        X86_RDRAND,
+        /** The RDSEED instruction (CPUID.7.0:EBX bit 18). */
+        X86_RDSEED,
+        /** The CMPXCHG16B instruction (CPUID.1:ECX bit 13). */
+        X86_CMPXCHG16B,
+        /** The RDTSCP instruction (CPUID.80000001h:EDX bit 27). */
+        X86_RDTSCP,
+        /** The invariant time stamp counter (CPUID.80000007h:EDX bit 8). */
+        X86_INVARIANT_TSC,
+        /** The enhanced REP MOVSB and STOSB (CPUID.7.0:EBX bit 9). */
+        X86_ERMS,
+        /** The fast short REP MOV (CPUID.7.0:EDX bit 4). */
+        X86_FSRM,
+        /** The CLFLUSHOPT instruction (CPUID.7.0:EBX bit 23). */
+        X86_CLFLUSHOPT,
+        /** The CLWB instruction (CPUID.7.0:EBX bit 24). */
+        X86_CLWB
     };
 
     /**
@@ -86,11 +334,86 @@ public:
      *    not supported.
      * @return true if the feature is implemented by the processor this process
      *    runs on, false otherwise (including an unknown value, or a feature of
-     *    another architecture). The Windows ARM64 build has no API for
-     *    ARM64_FP16, so it reports false there. On x86, X86_FMA3 also requires
-     *    that the operating system saves the AVX state.
+     *    another architecture). Where a platform offers no source for a
+     *    feature, the feature reports false; the comment of the feature in the
+     *    source says which ones. On x86, the AVX, AVX2, FMA3, F16C, AVX-VNNI,
+     *    AVX10 and AVX-512 features also require that the operating system
+     *    saves the state they use.
      */
     static bool isSupported(Feature feature);
+
+    /**
+     * @brief The instruction set architecture this build runs on.
+     *
+     * @details The answer comes from the compiler predefined macros, so it is
+     *    the architecture the code was compiled for, which is the host.
+     *
+     * @return The architecture, or ARCH_UNKNOWN if it is not one of the known.
+     */
+    static Architecture getArchitecture();
+
+    /**
+     * @brief The stable ASCII name of a feature, for diagnostics.
+     *
+     * @param feature The feature to name.
+     * @return A name such as "x86.sse4.2", or NULL for an unknown value. The
+     *    names are unique and do not change between releases.
+     */
+    static const char* getName(Feature feature);
+
+    /**
+     * @brief The architecture a feature belongs to.
+     *
+     * @details The x86 features report ARCH_X86, and they are also reported on
+     *    ARCH_X86_64 hosts. The RISC-V features report ARCH_RISCV64, and they
+     *    are also reported on ARCH_RISCV32 hosts.
+     *
+     * @param feature The feature to query.
+     * @return The architecture of the feature, or ARCH_UNKNOWN for an unknown
+     *    value.
+     */
+    static Architecture getFeatureArchitecture(Feature feature);
+
+    /**
+     * @brief The number of features in the enumeration.
+     *
+     * @return The features are the values from 0 to getFeatureCount() - 1.
+     */
+    static uint getFeatureCount();
+
+    /**
+     * @brief Get the feature of an index, for enumerating all the features.
+     *
+     * @param index The index, from 0 to getFeatureCount() - 1.
+     * @param feature Receives the feature of the index.
+     * @return true if @a index is valid, false otherwise (and @a feature is
+     *    not written).
+     */
+    static bool getFeature(uint index, Feature& feature);
+
+    /**
+     * @brief The vector length of the Scalable Vector Extension, in bytes.
+     *
+     * @details The value is read from the kernel with prctl(PR_SVE_GET_VL) on
+     *    Linux arm64. The other platforms have no source for it.
+     *
+     * @return The SVE vector length in bytes (a multiple of 16), or 0 if the
+     *    host has no SVE or the length is not known.
+     */
+    static uint getArm64SveVectorBytes();
+
+    /**
+     * @brief The vector register length of the RISC-V vector extension, in bytes.
+     *
+     * @details The value is VLEN / 8. It is read with the vsetvli instruction,
+     *    which gives VLMAX for 8 bit elements and LMUL 1, so it does not need
+     *    a privileged CSR. It is only read when the vector extension is
+     *    reported. The other platforms have no RISC-V host.
+     *
+     * @return The vector register length in bytes, or 0 if the host has no
+     *    vector extension.
+     */
+    static uint getRiscvVectorBytes();
 };
 
 /** @} */

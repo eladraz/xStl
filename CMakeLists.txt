@@ -101,6 +101,8 @@ list(APPEND XSTL_LIB_FILES
 	Source/xStl/os/dynamicLibrary.cpp
 	Source/xStl/os/lockable.cpp
 	Source/xStl/os/osrand.cpp
+	Source/xStl/os/processorFeatures.cpp
+	Source/xStl/os/x86ProcessorFeatures.cpp
 	Source/xStl/os/threadedClass.cpp
 	Source/xStl/os/fragmentsDescriptor.cpp
 	Source/xStl/os/lock.cpp

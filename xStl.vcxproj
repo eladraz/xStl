@@ -355,6 +355,8 @@
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Kernel Release|Win32'">true</ExcludedFromBuild>
     </ClCompile>
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\winProcessorFeatures.cpp" />
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\processorFeatures.cpp" />
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\x86ProcessorFeatures.cpp" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\WindowsOS\winVirtualMemory.cpp">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Kernel Debug|Win32'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Kernel Release|Win32'">true</ExcludedFromBuild>
@@ -569,6 +571,7 @@
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\threadUnsafeMemoryAccesser.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\time.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\processorFeatures.h" />
+    <ClInclude Include="$(XSTL_PATH)\Source\xStl\os\processorFeaturesDetail.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\virtualMemory.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\posixPath.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\virtualMemoryAccesser.h" />
