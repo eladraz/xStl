@@ -597,7 +597,7 @@ int64 cPosixPath::getdents64(int64 fd, void* buf, uint64 len)
 
 int64 cPosixPath::statfs(const char* path, void* buf)
 {
-    // The raw call: the kernel's struct statfs is the guest layout (120 bytes)
+    // The raw call: the kernel's struct statfs is the Linux layout (120 bytes)
 #ifdef __linux__
     return posixResult(syscall(SYS_statfs, path, buf));
 #elif defined(__APPLE__)

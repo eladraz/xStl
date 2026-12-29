@@ -210,7 +210,7 @@ public:
 
     /**
      * statfs(2) through the raw system call, so buf receives the kernel's
-     * struct statfs (120 bytes on 64-bit targets, the guest layout). buf must
+     * struct statfs (120 bytes on 64-bit targets, the Linux layout). buf must
      * point to 120 writable bytes. @return 0 or -errno. On Darwin buf receives
      * the same layout, filled from statfs(2): f_type is 0, f_namelen is 255,
      * and f_flags carries only ST_RDONLY (1) and ST_NOSUID (2).

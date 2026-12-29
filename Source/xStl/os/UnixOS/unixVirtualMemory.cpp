@@ -299,7 +299,7 @@ int cVirtualMemory::mapFile(uint64 offset,
     checkRange(offset, length);
 
     // MAP_FIXED replaces the reserved pages in place. The file pages are
-    // mapped on the host, so the guest sees the file bytes directly.
+    // mapped on the host, so the range shows the file bytes directly.
     void* mem = mmap(m_base + offset,
                      (size_t)length,
                      getHostProtection(read, write),

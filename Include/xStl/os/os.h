@@ -337,7 +337,7 @@ public:
 
     /**
      * @brief Monotonic clock in milliseconds (arbitrary origin, normally the
-     *    system boot). Usable as the guest GetTickCount.
+     *    system boot). Usable where GetTickCount is wanted.
      *
      * @details Real mode: getMonotonicNanoseconds() / 1000000. When a virtual
      *    time is installed (see setVirtualTimeMilliseconds) it returns the

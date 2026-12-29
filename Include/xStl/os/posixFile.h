@@ -40,7 +40,7 @@
  * retried: the caller sees it, as a native program would.
  *
  * Flags, commands and structures are the host's (O_* from <fcntl.h>,
- * struct flock, struct pollfd, ...). Converting guest encodings to host
+ * struct flock, struct pollfd, ...). Converting Linux encodings to host
  * values is the caller's job.
  *
  * Windows: every function throws cException(EXCEPTION_FAILED) (unsupported).

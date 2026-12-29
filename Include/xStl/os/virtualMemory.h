@@ -273,7 +273,7 @@ public:
      * @brief Map a file over a page-aligned range of the region (MAP_FIXED).
      *
      * @details The host file descriptor @a fd is mapped at the range, so the
-     *    guest reads the file bytes starting at @a fileOffset. A private
+     *    reads of the range return the file bytes starting at @a fileOffset. A private
      *    mapping (@a shared false) is copy-on-write: writes stay in memory and
      *    the file is not changed. A shared mapping makes writes visible to the
      *    file through the page cache (no msync needed for other readers on
