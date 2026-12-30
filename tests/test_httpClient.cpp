@@ -119,6 +119,24 @@ int main(int argc, char** argv)
     cHttpClient client(trust);
     cHttpResponse result;
     cString target(argv[3]);
+    if (target == cString("/post-test"))
+    {
+        const bool secure = argv[4][0] == '1';
+        const cString host(argv[1]);
+        client.setCookieHeader("a=1");
+        client.post(secure, host, port, "/submit?keep=1", "q=a+b&item=%D7%90&item=%2B", result);
+        if (result.code != cNetworkOperation::SUCCESS || result.status != 303 ||
+            result.location != "/next" || result.body.getSize() != 0)
+            return 35;
+        client.post(secure, host, port, "/empty-form", "", result);
+        if (result.code != cNetworkOperation::SUCCESS || result.status != 204)
+            return 36;
+        client.post(secure, host, port, "/submit", "bad\r\n", result);
+        if (result.code != cNetworkOperation::INVALID_REQUEST || result.status != 0)
+            return 37;
+        client.get(secure, host, port, "/after-post", result);
+        return result.code == cNetworkOperation::SUCCESS && result.status == 204 ? 0 : 38;
+    }
     if (target == cString("/header-test"))
     {
         client.setCookieHeader(cString("a=1; b=two"));

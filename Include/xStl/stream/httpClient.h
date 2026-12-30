@@ -53,7 +53,7 @@
 #include "xStl/stream/networkOperation.h"
 
 /**
- * @brief Result of one cHttpClient::get() call.
+ * @brief Result of one cHttpClient::get() or cHttpClient::post() call.
  *
  * Check code before reading status. A complete HTTP error response such
  * as 404 still has code equal to cNetworkOperation::SUCCESS. A transport
@@ -80,7 +80,7 @@ struct cHttpResponse
 };
 
 /**
- * @brief Issue HTTP/1.1 GET requests with a shared deadline per request.
+ * @brief Issue HTTP/1.1 GET and form POST requests with a shared deadline per request.
  *
  * The client retains request preferences across calls. Before following
  * a redirect, clear or replace headers that should stay with the previous
@@ -143,7 +143,28 @@ public:
     void get(bool secure, const cString& host, uint16 port, const cString& target,
              cHttpResponse& response, uint32 timeoutMs = 15000, uint32 maxBytes = 4194304);
 
+    /**
+     * @brief Submit a URL-encoded form without following redirects.
+     *
+     * @param secure True to negotiate TLS and verify the server.
+     * @param host ASCII host name or unbracketed IP address without a port.
+     * @param port Nonzero TCP port in host byte order.
+     * @param target ASCII path and optional query starting with a slash.
+     * @param body Already encoded application/x-www-form-urlencoded data.
+     *    Up to 1 MiB of printable ASCII without spaces. Empty forms are valid.
+     * @param response Overwritten with the response or a transport error.
+     * @param timeoutMs Total time for the exchange, including the request body.
+     * @param maxBytes Maximum response body size after removing chunk framing.
+     */
+    void post(bool secure, const cString& host, uint16 port, const cString& target,
+              const cString& body, cHttpResponse& response, uint32 timeoutMs = 15000,
+              uint32 maxBytes = 4194304);
+
 private:
+    /// Shared framing, transport, deadline and response handling for both methods.
+    void exchange(bool secure, const cString& host, uint16 port, const cString& target,
+                  const cString* body, cHttpResponse& response, uint32 timeoutMs, uint32 maxBytes);
+
     cString m_cookieHeader, m_acceptLanguage;
     bool m_imageRequest;
     cCertStore m_store;

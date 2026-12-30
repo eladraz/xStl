@@ -34,6 +34,22 @@ class Handler(socketserver.StreamRequestHandler):
                 break
             name, value = line.split(b":", 1)
             headers[name.strip().lower()] = value.strip()
+        if path in ("/submit?keep=1", "/empty-form", "/after-post"):
+            if path == "/after-post":
+                ok = (request.startswith(b"GET ") and b"content-length" not in headers and
+                      b"content-type" not in headers)
+            else:
+                body = b"q=a+b&item=%D7%90&item=%2B" if path == "/submit?keep=1" else b""
+                ok = (request.startswith(b"POST ") and
+                      headers.get(b"content-type") == b"application/x-www-form-urlencoded" and
+                      headers.get(b"cookie") == b"a=1" and
+                      headers.get(b"content-length") == str(len(body)).encode() and
+                      self.rfile.read(len(body)) == body)
+            status = b"204 No Content" if ok else b"400 Bad Request"
+            if ok and path == "/submit?keep=1":
+                status = b"303 See Other\r\nLocation: /next"
+            self.wfile.write(b"HTTP/1.1 " + status + b"\r\nContent-Length: 0\r\n\r\n")
+            return
         if path in ("/header-values", "/header-empty"):
             if path == "/header-values":
                 ok = (headers.get(b"cookie") == b"a=1; b=two" and
@@ -92,6 +108,7 @@ def run(cert=None):
             check("/", "0 200 5", verdict="trusted" if cert else "not-checked")
             if not cert:
                 check("/header-test", "")
+            check("/post-test", "")
             check("/chunk", "0 200 5")
             check("/empty", "0 204 0")
             check("/redirect", "0 302 0 /next")

@@ -31,7 +31,7 @@
 
 /**
  * @file httpClient.cpp
- * @brief Bounded, single-hop HTTP/1.1 GET.
+ * @brief Bounded, single-hop HTTP/1.1 GET and form POST.
  * @author Elad Raz
  */
 
@@ -67,7 +67,7 @@ namespace
     // Validate the authority and origin-form target before constructing
     // the request line. IPv6 literals need brackets only in the Host field.
     cString request(bool secure, const cString& host, uint16 port, const cString& target,
-                    const cString& cookie, const cString& language, bool image)
+                    const cString& cookie, const cString& language, bool image, const cString* body)
     {
         if (!host.length() || host.length() > 253 || !port || !target.length() ||
             target.length() > 65536 || target[0] != '/')
@@ -86,13 +86,26 @@ namespace
                 XSTL_THROW(cException, Net::INVALID_REQUEST);
         cString authority = ipv6 ? cString("[") + host + cString("]") : host;
         if (port != (secure ? 443 : 80)) authority += cString(":") + cString(uint32(port));
-        cString result = cString("GET ") + target + cString(" HTTP/1.1\r\nHost: ") + authority +
+        if (body)
+        {
+            if (body->length() > 1048576) XSTL_THROW(cException, Net::INVALID_REQUEST);
+            for (uint i = 0; i < body->length(); ++i)
+                if ((*body)[i] <= 32 || (*body)[i] > 126)
+                    XSTL_THROW(cException, Net::INVALID_REQUEST);
+        }
+        cString result = cString(body ? "POST " : "GET ") + target + cString(" HTTP/1.1\r\nHost: ") + authority +
             cString("\r\nUser-Agent: Chevron/1.0\r\nAccept: ");
         result += image ? cString("image/*,*/*;q=0.8") :
                           cString("text/html,text/plain,*/*;q=0.5");
         if (cookie.length()) result += cString("\r\nCookie: ") + cookie;
         if (language.length()) result += cString("\r\nAccept-Language: ") + language;
+        if (body)
+        {
+            result += cString("\r\nContent-Type: application/x-www-form-urlencoded");
+            result += cString("\r\nContent-Length: ") + cString(uint32(body->length()));
+        }
         result += cString("\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n");
+        if (body) result += *body;
         return result;
     }
 
@@ -307,12 +320,25 @@ void cHttpClient::setAcceptLanguage(const cString& value) { setHeaderValue(m_acc
 void cHttpClient::get(bool secure, const cString& host, uint16 port, const cString& target,
                       cHttpResponse& response, uint32 timeoutMs, uint32 maxBytes)
 {
+    exchange(secure, host, port, target, NULL, response, timeoutMs, maxBytes);
+}
+
+void cHttpClient::post(bool secure, const cString& host, uint16 port, const cString& target,
+                       const cString& body, cHttpResponse& response, uint32 timeoutMs, uint32 maxBytes)
+{
+    exchange(secure, host, port, target, &body, response, timeoutMs, maxBytes);
+}
+
+void cHttpClient::exchange(bool secure, const cString& host, uint16 port, const cString& target,
+                           const cString* body, cHttpResponse& response, uint32 timeoutMs, uint32 maxBytes)
+{
     response = cHttpResponse();
     cCertStore::Verdict verdict = cCertStore::NOT_CHECKED;
     m_operation.begin(timeoutMs);
     XSTL_TRY
     {
-        cString message = request(secure, host, port, target, m_cookieHeader, m_acceptLanguage, m_imageRequest);
+        cString message = request(secure, host, port, target, m_cookieHeader, m_acceptLanguage,
+                                  m_imageRequest, body);
         cUniquePtr<cSocketStream> socket = m_operation.connect(host, port);
         if (secure)
         {

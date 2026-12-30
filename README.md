@@ -137,6 +137,12 @@ cmake --build build-tls --config Release -j
 ctest --test-dir build-tls -C Release --output-on-failure
 ```
 
+Use `cHttpClient::post(secure, host, port, target, body, response)` for
+an `application/x-www-form-urlencoded` form. Supply up to 1 MiB of
+already encoded ASCII, such as `q=a+b&item=%2B`. Empty forms are valid.
+The client sets the content type and byte length, uses the same deadline
+and response limits as GET, and leaves redirects to the caller.
+
 The TLS tests belong to the library build. They use temporary certificates
 and loopback sockets, including repeated connections with RSA and EC keys.
 The regular and TLS builds share the same output directory. When linking the
