@@ -72,7 +72,7 @@ cString::cString(const character* string /* = NULL*/,
     {
         // Construct a string and copy data
         m_stringLength = cChar::getStrlen(string);
-        m_buffer = new cSArray<character>(m_stringLength + 1, optMem);
+        m_buffer = new cStringBuffer(m_stringLength + 1, optMem);
 
         // Copy the string
         cOS::memcpy(m_buffer->getBuffer(), string, m_stringLength * sizeof(character));
@@ -95,7 +95,7 @@ cString::cString(const char* string,
     {
         // Construct a string and copy data
         m_stringLength = (uint)strlen(string);
-        m_buffer = new cSArray<character>(m_stringLength + 1, optMem);
+        m_buffer = new cStringBuffer(m_stringLength + 1, optMem);
 
         // Copy the string
         for (uint i = 0; i < m_stringLength; i++)
@@ -156,7 +156,7 @@ cString::cString(Allocation, uint length, uint optMem) :
 {
     if (length == MAX_UINT)
         XSTL_THROW(cException, EXCEPTION_OUT_OF_MEM);
-    m_buffer = new cSArray<character>(length + 1, optMem);
+    m_buffer = new cStringBuffer(length + 1, optMem);
     (*m_buffer)[length] = cChar::getNullCharacter();
 }
 
@@ -165,7 +165,7 @@ cString::cString(const character ch,
     m_buffer(NULL),
     m_stringLength(ch != cChar::getNullCharacter() ? 1 : 0)
 {
-    m_buffer = new cSArray<character>(m_stringLength + 1, optMem);
+    m_buffer = new cStringBuffer(m_stringLength + 1, optMem);
     (*m_buffer)[0] = ch;
     (*m_buffer)[m_stringLength] = cChar::getNullCharacter();
 }
@@ -177,24 +177,16 @@ cString::cString(const char ch,
     m_stringLength(ch != 0 ? 1 : 0)
 {
     ASSERT(ch != cChar::getNullCharacter());
-    m_buffer = new cSArray<character>(m_stringLength + 1, optMem);
+    m_buffer = new cStringBuffer(m_stringLength + 1, optMem);
     (*m_buffer)[0] = (character)(unsigned char)ch;
     (*m_buffer)[m_stringLength] = cChar::getNullCharacter();
 }
 #endif
 
-// Copy the characters and the terminator of 'source', whose string length is
-// 'length'. Room which a writer reserved past the terminator is not copied.
-static cSArray<character>* copyCharacters(const cSArray<character>& source,
-                                          uint length)
-{
-    return new cSArray<character>(source.getBuffer(), length + 1,
-                                  source.getPageSize());
-}
-
-template<class Number>
-static cSArray<character>* formatNumber(Number value, bool negative, uint base,
-                                      uint optMem, uint& length)
+// Buffer is cString's private buffer type, which only its members can name
+template<class Buffer, class Number>
+static Buffer* formatNumber(Number value, bool negative, uint base,
+                            uint optMem, uint& length)
 {
     CHECK_MSG((base >= 2) && (base < cChar::getStrlen(cString::m_baseStrip)),
               XSTL_STRING("cString: Invalid base for the conversion operation."));
@@ -211,13 +203,13 @@ static cSArray<character>* formatNumber(Number value, bool negative, uint base,
     } while (value);
     length = (uint)(end - first);
     if (!negative)
-        return new cSArray<character>(first, length + 1, optMem);
+        return new Buffer(first, length + 1, optMem);
 
     // The sign may contain multiple characters in a custom digit strip.
     const uint sign = cChar::getStrlen(cString::m_stringNegativeInteger);
     if (sign > MAX_UINT - 1 - length)
         XSTL_THROW(cException, EXCEPTION_OUT_OF_MEM);
-    cSArray<character>* result = new cSArray<character>(sign + length + 1, optMem);
+    Buffer* result = new Buffer(sign + length + 1, optMem);
     cOS::memcpy(result->getBuffer(), cString::m_stringNegativeInteger, sign * sizeof(character));
     cOS::memcpy(result->getBuffer() + sign, first, (length + 1) * sizeof(character));
     length += sign;
@@ -234,7 +226,7 @@ cString::cString(const int32 number,
     uint32 magnitude = (uint32)number;
     if (number < 0)
         magnitude = 0 - magnitude;
-    m_buffer = formatNumber(magnitude, number < 0, base, optMem, m_stringLength);
+    m_buffer = formatNumber<cStringBuffer>(magnitude, number < 0, base, optMem, m_stringLength);
 }
 
 cString::cString(const uint32 number,
@@ -243,7 +235,7 @@ cString::cString(const uint32 number,
     m_buffer(NULL),
     m_stringLength(0)
 {
-    m_buffer = formatNumber(number, false, base, optMem, m_stringLength);
+    m_buffer = formatNumber<cStringBuffer>(number, false, base, optMem, m_stringLength);
 }
 
 cString::cString(const int64 number,
@@ -256,7 +248,7 @@ cString::cString(const int64 number,
     uint64 magnitude = (uint64)number;
     if (number < 0)
         magnitude = 0 - magnitude;
-    m_buffer = formatNumber(magnitude, number < 0, base, optMem, m_stringLength);
+    m_buffer = formatNumber<cStringBuffer>(magnitude, number < 0, base, optMem, m_stringLength);
 }
 
 cString::cString(const uint64 number,
@@ -265,16 +257,15 @@ cString::cString(const uint64 number,
     m_buffer(NULL),
     m_stringLength(0)
 {
-    m_buffer = formatNumber(number, false, base, optMem, m_stringLength);
+    m_buffer = formatNumber<cStringBuffer>(number, false, base, optMem, m_stringLength);
 }
 
 cString::cString(const cString& other) :
     m_buffer(NULL),
     m_stringLength(0)
 {
-    // Copy the string
-    if (other.m_buffer != NULL)
-        m_buffer = copyCharacters(*other.m_buffer, other.m_stringLength);
+    // Share or copy the string
+    m_buffer = share(other.m_buffer, other.m_stringLength);
     // Copy the string length
     m_stringLength = other.m_stringLength;
 }
@@ -286,7 +277,7 @@ void cString::createEmptyString(uint optMem)
     // Reset string length
     m_stringLength = 0;
     // Create a buffer to hold the null-terminating character
-    m_buffer = new cSArray<character>(1, optMem);
+    m_buffer = new cStringBuffer(1, optMem);
     // Puts the null-terminating character
     (*m_buffer)[0] = cChar::getNullCharacter();
 }
@@ -297,7 +288,54 @@ cString::~cString()
     ASSERT(cChar::getStrlen(static_cast<const cString&>(*this).getBuffer()) == m_stringLength);
 
     // Destroy the memory allocated.
-    delete m_buffer;
+    release(m_buffer);
+}
+
+cString::cStringBuffer* cString::share(cStringBuffer* buffer, uint length)
+{
+    if (buffer == NULL) return NULL;
+    if (buffer->m_isWritable)
+    {
+        // Copy the characters and the terminator, not the reserved room
+        return new cStringBuffer(buffer->getBuffer(), length + 1,
+                                 buffer->getPageSize());
+    }
+    cAtomic::addFetch(&buffer->m_references, (counter_t)1);
+    return buffer;
+}
+
+void cString::makePrivate(uint size, bool keepShared)
+{
+    if (m_buffer != NULL && cAtomic::load(&m_buffer->m_references) == 1)
+        return;
+
+    const uint total = t_max(size, m_stringLength + 1);
+    cStringBuffer* copy = new cStringBuffer(total,
+        m_buffer == NULL ? (uint)DefaultStringPage : m_buffer->getPageSize());
+    // The const getBuffer(): the characters are only read
+    cOS::memcpy(copy->getBuffer(),
+                static_cast<const cString&>(*this).getBuffer(),
+                (m_stringLength + 1) * sizeof(character));
+    if (keepShared)
+    {
+        // A writer gets zeros past the string, as it does from a buffer which
+        // grows within its allocation
+        memset(copy->getBuffer() + m_stringLength + 1, 0,
+                    (total - m_stringLength - 1) * sizeof(character));
+        copy->m_previous = m_buffer;
+    }
+    else
+    {
+        release(m_buffer);
+    }
+    m_buffer = copy;
+}
+
+void cString::endWrite()
+{
+    m_buffer->m_isWritable = false;
+    release(m_buffer->m_previous);
+    m_buffer->m_previous = NULL;
 }
 
 cString cString::mid(uint index, int size) const
@@ -315,7 +353,7 @@ cString cString::part(uint index1, uint index2) const
 
     uint size = index2 - index1;
     cString ret(SizedBuffer, size, m_buffer->getPageSize());
-    cOS::memcpy(ret.getBuffer(), getBuffer() + index1, size * sizeof(character));
+    cOS::memcpy(ret.m_buffer->getBuffer(), getBuffer() + index1, size * sizeof(character));
     return ret;
 }
 
@@ -355,18 +393,19 @@ void cString::concat(const cString& other)
         concat(source);
         return;
     }
-    if (m_buffer == NULL) createEmptyString(DefaultStringPage);
     const uint added = other.m_stringLength;
     if (added > MAX_UINT - 1 - m_stringLength)
         XSTL_THROW(cException, EXCEPTION_OUT_OF_MEM);
 
     // Both lengths are known: size the buffer once and overwrite the old
     // terminator with the characters and the terminator of 'other'.
+    makePrivate(m_stringLength + added + 1, false);
     m_buffer->changeSize(m_stringLength + added + 1);
     cOS::memcpy(m_buffer->getBuffer() + m_stringLength,
                 other.m_buffer->getBuffer(),
                 (added + 1) * sizeof(character));
     m_stringLength += added;
+    endWrite();
 }
 
 cString::CompareType cString::compare(const character* other) const
@@ -411,6 +450,7 @@ cString& cString::makeUpper()
 {
     // length() scans for the terminator: take it once, not per character
     const uint size = length();
+    if (size != 0) makePrivate(0, false);
     for (uint i = 0; i < size; i++)
     {
         (*m_buffer)[i] = cChar::getUppercase((*m_buffer)[i]);
@@ -423,6 +463,7 @@ cString& cString::makeLower()
 {
     // length() scans for the terminator: take it once, not per character
     const uint size = length();
+    if (size != 0) makePrivate(0, false);
     for (uint i = 0; i < size; i++)
     {
         (*m_buffer)[i] = cChar::getLowercase((*m_buffer)[i]);
@@ -614,13 +655,14 @@ cString& cString::replace(const cString& findString,
     }
 
     cString result(SizedBuffer, size, m_buffer->getPageSize());
-    character* dest = result.getBuffer();
+    character* dest = result.m_buffer->getBuffer();
+    const character* text = m_buffer->getBuffer();
     uint from = 0;
     for (uint pos = first; pos != m_stringLength; pos = find(findString, from))
     {
         if (pos != from)
         {
-            cOS::memcpy(dest, getBuffer() + from, (pos - from) * sizeof(character));
+            cOS::memcpy(dest, text + from, (pos - from) * sizeof(character));
             dest += pos - from;
         }
         if (replacement)
@@ -631,7 +673,7 @@ cString& cString::replace(const cString& findString,
         from = pos + needle;
     }
     if (from < m_stringLength)
-        cOS::memcpy(dest, getBuffer() + from, (m_stringLength - from) * sizeof(character));
+        cOS::memcpy(dest, text + from, (m_stringLength - from) * sizeof(character));
 
     t_swap(m_buffer, result.m_buffer);
     t_swap(m_stringLength, result.m_stringLength);
@@ -663,16 +705,14 @@ cList<cString> cString::split(const cString& divider) const
 
 character* cString::getBuffer(const uint lockSize /* = 0*/)
 {
-    if (m_buffer == NULL) createEmptyString(DefaultStringPage);
-    if (lockSize <= m_buffer->getSize())
-    {
-        return m_buffer->getBuffer();
-    } else
+    makePrivate(lockSize, true);
+    if (lockSize > m_buffer->getSize())
     {
         /* Put some more free size in the buffer */
         m_buffer->changeSize(lockSize);
-        return m_buffer->getBuffer();
     }
+    m_buffer->m_isWritable = true;
+    return m_buffer->getBuffer();
 }
 
 void cString::rearrangeStringVector()
@@ -680,8 +720,11 @@ void cString::rearrangeStringVector()
     if (m_buffer == NULL) return;
     // Calculate the length of the new string.
     m_stringLength = cChar::getStrlen(m_buffer->getBuffer());
+    // Nobody wrote into a shared buffer, and its size is not this string's
+    if (cAtomic::load(&m_buffer->m_references) != 1) return;
     // Delete all unnecessary space
     m_buffer->changeSize(m_stringLength + 1);
+    endWrite();
 }
 
 cString cString::dup(const cString& object, uint number)
@@ -705,7 +748,7 @@ cString cString::pad(const cString& object,
 
     cString result(SizedBuffer, number, object.m_buffer == NULL ?
                    (uint)DefaultStringPage : object.m_buffer->getPageSize());
-    character* dest = result.getBuffer();
+    character* dest = result.m_buffer->getBuffer();
     cOS::memcpy(dest, object.getBuffer(), size * sizeof(character));
     for (uint i = size; i < number; ++i)
         dest[i] = padding;
@@ -716,10 +759,10 @@ cString & cString::operator = (const cString& other)
 {
     if (this != &other)
     {
-        // Copy first so an allocation failure leaves this object intact.
-        cSArray<character>* next = other.m_buffer == NULL ? NULL :
-            copyCharacters(*other.m_buffer, other.m_stringLength);
-        delete m_buffer;
+        // Take the new buffer first so an allocation failure leaves this
+        // object intact.
+        cStringBuffer* next = share(other.m_buffer, other.m_stringLength);
+        release(m_buffer);
         m_buffer = next;
         m_stringLength = other.m_stringLength;
     }
@@ -760,15 +803,16 @@ cString & cString::operator += (const character ch)
         return *this;
     }
 
-    if (m_buffer == NULL) createEmptyString(DefaultStringPage);
     // Fast insert character. Place it at the string's end, not at the end of a
     // buffer which may have reserved room.
+    makePrivate(m_stringLength + 2, false);
     m_buffer->changeSize(m_stringLength + 2, true);
     (*m_buffer)[m_stringLength + 1] = cChar::getNullCharacter();
     (*m_buffer)[m_stringLength] = ch;
 
     // Change string length...
     m_stringLength++;
+    endWrite();
 
     return *this;
 }
@@ -805,10 +849,13 @@ cString cString::operator + (const character ch) const
 
 character& cString::operator[] (const int index)
 {
-    if (m_buffer == NULL) createEmptyString(DefaultStringPage);
+    // The reference can be written
+    makePrivate(0, true);
     ASSERT(index >= 0);
     ASSERT(index <= (int)m_buffer->getSize());
-    return (*m_buffer)[index];
+    character& ret = (*m_buffer)[index];
+    m_buffer->m_isWritable = true;
+    return ret;
 }
 
 bool cString::isValid() const

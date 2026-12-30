@@ -56,6 +56,7 @@
 #include "xStl/data/list.h"
 #include "xStl/data/char.h"
 #include "xStl/data/serializedObject.h"
+#include "xStl/os/atomic.h"
 #include "xStl/stream/basicIO.h"
 
 // Forward declaration for the test class
@@ -77,6 +78,9 @@ class cTestString;
  *   enlarge the memory allocated for the string. After changing the string the
  *   application must call the 'rearrangeStringVector' to fix-up the string
  *   in the memory.
+ *   Copies of a string share one buffer, counted with atomic operations, until
+ *   one of them is written (copy-on-write). Different string objects may be
+ *   used on different threads, also when they share a buffer.
  *   The string class uses the 'page' mechanism of the cArray class to
  *   optimize performance. The page is a simple way to avoid memory
  *   allocation whenever concatenating or deleting part of the string.
@@ -246,9 +250,13 @@ public:
 
 
     /**
-     * @brief Copy-constructor. Copies the memory of another string.
+     * @brief Copy-constructor. Copies another string.
      *
-     * @param other The string to copy. The memory of the string is copied.
+     * @details The two strings share the memory until one of them is written.
+     *    The memory is copied at once when a writer may still change it (see
+     *    getBuffer()).
+     *
+     * @param other The string to copy.
      */
     cString(const cString& other);
 
@@ -502,6 +510,12 @@ public:
      *
      * See 'rearrangeStringVector()' for more information.
      *
+     * The buffer belongs to this string alone: a buffer shared with copies is
+     * copied first. From this call, and from the non-const operator [], until
+     * 'rearrangeStringVector()', an append or a new value, copies of this
+     * string get their own memory, so a later write through the pointer does
+     * not change them.
+     *
      * @param lockSize The total number of bytes for the string buffer. If this
      *    number is lower than 'length()' the return buffer is with 'length()'
      *    size.
@@ -513,7 +527,9 @@ public:
      * @brief Return the content of the string.
      *
      * @details This function is provided as compatibility with the older C
-     *    code.
+     *    code. The pointer is valid while this object is alive and not
+     *    modified, also when copies of the string are modified or destroyed.
+     *    The buffer may be shared: never write through this pointer.
      *
      * @return The content of the string.
      */
@@ -742,6 +758,54 @@ public:
     virtual void serialize(basicOutput& outputStream) const;
 
 private:
+    /**
+     * @brief The characters of a string with the terminator, and the number of
+     *    strings which share them.
+     *
+     * @details A buffer with more than one reference is never written: a string
+     *    gets its own copy before its first write.
+     */
+    struct cStringBuffer : public cSArray<character>
+    {
+        cStringBuffer(uint size, uint pageSize) :
+            cSArray<character>(size, pageSize),
+            m_references(1),
+            m_isWritable(false),
+            m_previous(NULL)
+        {
+        }
+
+        cStringBuffer(const character* characters, uint size, uint pageSize) :
+            cSArray<character>(characters, size, pageSize),
+            m_references(1),
+            m_isWritable(false),
+            m_previous(NULL)
+        {
+        }
+
+        /** The strings which point to this buffer. */
+        volatile counter_t m_references;
+        /** A writable pointer may be in use: do not share the buffer. */
+        bool m_isWritable;
+        /**
+         * The shared buffer which this one was copied from to hand out a
+         * writable pointer. It keeps the const pointers taken before valid.
+         */
+        cStringBuffer* m_previous;
+    };
+
+    // Return the buffer for a copy of a string: the same one with another
+    // reference, or a copy when a writer may still change it
+    static cStringBuffer* share(cStringBuffer* buffer, uint length);
+    // Drop one reference and free the buffer with its last one
+    static void release(cStringBuffer* buffer);
+    // Make the buffer this string's own before a write. A new buffer has room
+    // for 'size' elements at least. With 'keepShared' the old one lives as long
+    // as the new one.
+    void makePrivate(uint size, bool keepShared);
+    // The characters may have moved: allow copies to share them again
+    void endWrite();
+
     // Allocate the final buffer when the caller knows the length and will
     // fill every character. Keep the normal constructors unambiguous.
     enum Allocation { SizedBuffer };
@@ -762,10 +826,10 @@ private:
     void createEmptyString(uint optMem);
 
     /**
-     * @brief Owned array including the terminator, or NULL for a default-page empty string.
+     * @brief Counted array including the terminator, or NULL for a default-page empty string.
      * Const access uses an immutable terminator. Writable access materializes private storage.
      */
-    cSArray<character>* m_buffer;
+    cStringBuffer* m_buffer;
 
     /**
      * @brief The length of the string
@@ -780,6 +844,19 @@ private:
  * The trivial accessors and the equality are inline: name lookups call them in
  * their inner loops.
  */
+inline void cString::release(cStringBuffer* buffer)
+{
+    // The only owner of a buffer needs no atomic decrement
+    if (buffer != NULL &&
+        (cAtomic::load(&buffer->m_references) == 1 ||
+         cAtomic::addFetch(&buffer->m_references, (counter_t)-1) == 0))
+    {
+        // A kept buffer keeps no other one
+        release(buffer->m_previous);
+        delete buffer;
+    }
+}
+
 #ifdef XSTL_HAS_CXX11
 inline cString::cString(cString&& other) noexcept :
     m_buffer(other.m_buffer),
@@ -794,7 +871,7 @@ inline cString& cString::operator = (cString&& other) noexcept
 {
     if (this != &other)
     {
-        delete m_buffer;
+        release(m_buffer);
         m_buffer = other.m_buffer;
         m_stringLength = other.m_stringLength;
         other.m_buffer = NULL;
@@ -843,8 +920,8 @@ inline bool cString::operator == (const cString& other) const
     // lengths and equal characters. length() asserts this in debug builds.
     const uint size = length();
     if (size != other.length()) return false;
-    // An empty string may have no buffer
-    if (size == 0) return true;
+    // Copies share their buffer; an empty string may have none
+    if (m_buffer == other.m_buffer || size == 0) return true;
     return memcmp(getBuffer(), other.getBuffer(), size * sizeof(character)) == 0;
 }
 

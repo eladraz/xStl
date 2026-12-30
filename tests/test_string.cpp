@@ -41,10 +41,52 @@
 #include "xStl/data/char.h"
 #include "xStl/data/string.h"
 #include "xStl/data/wildcardMatcher.h"
+#include "xStl/stream/memoryStream.h"
 #include "xStl/except/trace.h"
 #include "xStl/os/os.h"
+#include "xStl/os/thread.h"
 #include "../../xStl/tests/tests.h"
 
+
+/** @brief The strings of one thread of test_shared_threads(). */
+struct cSharingThread
+{
+    /** The string which all the threads read and copy. */
+    const cString* source;
+    /** This thread's own copy, which shares the buffer. */
+    cString* own;
+    bool failed;
+};
+
+/** @brief Read, copy, write and destroy strings which share one buffer. */
+static void* sharingRoutine(void* argument)
+{
+    cSharingThread& thread = *static_cast<cSharingThread*>(argument);
+    const cString& source = *thread.source;
+    const character* text = static_cast<const cString*>(thread.own)->getBuffer();
+    for (uint i = 0; i < 2000; i++)
+    {
+        cString copy((i & 1) ? source : *thread.own);
+        cString changed(copy);
+        switch (i % 6)
+        {
+        case 0: changed += XSTL_CHAR('!'); break;
+        case 1: changed.makeUpper(); break;
+        case 2: changed[0] = XSTL_CHAR('!'); break;
+        case 3: changed.getBuffer()[0] = 0; changed.rearrangeStringVector(); break;
+        case 4: changed.concat(source); break;
+        default: changed.rearrangeStringVector(); break;
+        }
+        if (copy != source || (changed == source) != (i % 6 == 5) ||
+            cChar::strcmp(text, static_cast<const cString&>(source).getBuffer()) != 0)
+        {
+            thread.failed = true;
+        }
+    }
+    // The last owner frees the buffer, on any thread
+    delete thread.own;
+    return NULL;
+}
 
 class cTestString : public cTestObject
 {
@@ -418,7 +460,202 @@ public:
         value = XSTL_STRING("");
         TESTS_ASSERT_EQUAL(value.length(), 0);
     }
+
+    static const character* buffer(const cString& value) { return value.getBuffer(); }
+
+    /** @brief Modify one of two strings which share a buffer and check that the
+     *         other one, and a pointer taken from it, are unchanged. */
+    template <class Modify>
+    void check_copy_on_write(Modify modify, const cString& expected)
+    {
+        const character* const MIXED = XSTL_STRING("  Mixed  Case  ");
+        // Once with the modified string as the copy, once as the original
+        for (int side = 0; side < 2; side++)
+        {
+            cString* original = new cString(MIXED, 17);
+            cString* copy = new cString(*original);
+            TESTS_ASSERT(buffer(*original) == buffer(*copy));
+            TESTS_ASSERT_EQUAL(original->m_buffer->m_references, 2);
+
+            cString* modified = side ? original : copy;
+            cString* other = side ? copy : original;
+            const character* kept = buffer(*other);
+            modify(*modified);
+
+            TESTS_ASSERT_EQUAL(*modified, expected);
+            TESTS_ASSERT_EQUAL(modified->length(), expected.length());
+            TESTS_ASSERT(buffer(*other) == kept);
+            TESTS_ASSERT_EQUAL(*other, MIXED);
+            // A written buffer may keep the shared one until it goes
+            delete modified;
+            TESTS_ASSERT_EQUAL(other->m_buffer->m_references, 1);
+            TESTS_ASSERT_EQUAL(cChar::strcmp(kept, MIXED), 0);
+            delete other;
+        }
+    }
+
+    /** @brief Every member which writes takes a private buffer first. */
+    void test_copy_on_write()
+    {
+        const cString MIXED(XSTL_STRING("  Mixed  Case  "));
+        check_copy_on_write([](cString& v) { v.getBuffer()[0] = XSTL_CHAR('x'); v.rearrangeStringVector(); },
+                            XSTL_STRING("x Mixed  Case  "));
+        check_copy_on_write([](cString& v) { character* p = v.getBuffer(100); p[2] = 0; v.rearrangeStringVector(); },
+                            XSTL_STRING("  "));
+        check_copy_on_write([](cString& v) { v[0] = XSTL_CHAR('x'); }, XSTL_STRING("x Mixed  Case  "));
+        check_copy_on_write([](cString& v) { v.concat(cString(XSTL_STRING("!"))); }, MIXED + XSTL_STRING("!"));
+        check_copy_on_write([](cString& v) { v.concat(v); }, MIXED + MIXED);
+        check_copy_on_write([](cString& v) { v += cString(XSTL_STRING("!")); }, MIXED + XSTL_STRING("!"));
+        check_copy_on_write([](cString& v) { v += XSTL_STRING("!"); }, MIXED + XSTL_STRING("!"));
+        check_copy_on_write([](cString& v) { v += XSTL_CHAR('!'); }, MIXED + XSTL_STRING("!"));
+        check_copy_on_write([](cString& v) { v += buffer(v); }, MIXED + MIXED);
+        check_copy_on_write([](cString& v) { v << (int32)7; }, MIXED + XSTL_STRING("7"));
+        check_copy_on_write([](cString& v) { v.makeUpper(); }, XSTL_STRING("  MIXED  CASE  "));
+        check_copy_on_write([](cString& v) { v.makeLower(); }, XSTL_STRING("  mixed  case  "));
+        check_copy_on_write([](cString& v) { v.trim(); }, XSTL_STRING("Mixed  Case"));
+        check_copy_on_write([](cString& v) { v.trimAllSpaces(); }, XSTL_STRING("Mixed Case"));
+        check_copy_on_write([](cString& v) { v.replace(XSTL_STRING("Case"), XSTL_STRING("Text")); },
+                            XSTL_STRING("  Mixed  Text  "));
+        check_copy_on_write([](cString& v) { v = XSTL_STRING("other"); }, XSTL_STRING("other"));
+        check_copy_on_write([](cString& v) { v = cString(); }, XSTL_STRING(""));
+        check_copy_on_write([](cString& v)
+        {
+            const cString stored(XSTL_STRING("read"));
+            cMemoryStream stream;
+            stored.serialize(stream);
+            stream.seek(0, basicInput::IO_SEEK_SET);
+            v.deserialize(stream);
+        }, XSTL_STRING("read"));
+
+        // A rearrange without a write keeps sharing
+        cString shared(MIXED);
+        shared.rearrangeStringVector();
+        TESTS_ASSERT(buffer(shared) == buffer(MIXED));
+        TESTS_ASSERT_EQUAL(shared.length(), MIXED.length());
+
+        // Operations which read do not copy the buffer
+        TESTS_ASSERT_EQUAL(shared.find(XSTL_STRING("Case")), 9);
+        TESTS_ASSERT_EQUAL(shared.compare(MIXED), cString::EqualTo);
+        TESTS_ASSERT_EQUAL(buffer(cString::pad(MIXED, 3)), buffer(MIXED));
+        TESTS_ASSERT(buffer(shared) == buffer(MIXED));
+    }
+
+    /** @brief A string whose buffer may be written is not shared, and const
+     *         pointers stay valid across non-const reads. */
+    void test_writable_buffers()
+    {
+        // A writer may hold the pointer across a copy
+        cString written(XSTL_STRING("abc"));
+        character* writer = written.getBuffer(8);
+        const cString copy(written);
+        cString assigned;
+        assigned = written;
+        writer[0] = XSTL_CHAR('x');
+        TESTS_ASSERT_EQUAL(copy, "abc");
+        TESTS_ASSERT_EQUAL(assigned, "abc");
+        TESTS_ASSERT(buffer(copy) != buffer(written) && buffer(assigned) != buffer(written));
+        // ... until the writer is done
+        written.rearrangeStringVector();
+        TESTS_ASSERT(buffer(cString(written)) == buffer(written));
+
+        // Room asked from a shared or an empty string reads as zeros
+        cString grown(XSTL_STRING("ab"));
+        const cString sharer(grown);
+        cString fresh;
+        const character* room = grown.getBuffer(8);
+        const character* freshRoom = fresh.getBuffer(8);
+        for (uint i = 0; i < 8; i++)
+        {
+            TESTS_ASSERT_EQUAL(room[i], (i < 2) ? sharer[(int)i] : cChar::getNullCharacter());
+            TESTS_ASSERT_EQUAL(freshRoom[i], cChar::getNullCharacter());
+        }
+
+        // The same for a reference from operator []
+        character& reference = written[1];
+        const cString second(written);
+        reference = XSTL_CHAR('y');
+        TESTS_ASSERT_EQUAL(second, "xbc");
+        TESTS_ASSERT_EQUAL(written, "xyc");
+
+        // A const pointer survives a non-const read of a shared string, also
+        // after every other owner is gone
+        cString* owner = new cString(XSTL_STRING("kept"));
+        cString reader(*owner);
+        const character* kept = buffer(reader);
+        TESTS_ASSERT_EQUAL(reader[0], XSTL_CHAR('k'));
+        TESTS_ASSERT(buffer(reader) != kept);
+        delete owner;
+        TESTS_ASSERT_EQUAL(cChar::strcmp(kept, XSTL_STRING("kept")), 0);
+        cString moved(t_move(reader));
+        TESTS_ASSERT_EQUAL(cChar::strcmp(kept, XSTL_STRING("kept")), 0);
+        // and is released by the next new value or append
+        moved += XSTL_CHAR('!');
+        TESTS_ASSERT(moved.m_buffer->m_previous == NULL);
+        TESTS_ASSERT_EQUAL(moved, "kept!");
+
+        // The same with a non-const getBuffer()
+        owner = new cString(XSTL_STRING("kept"));
+        cString other(*owner);
+        kept = buffer(other);
+        other.getBuffer()[0] = XSTL_CHAR('K');
+        delete owner;
+        TESTS_ASSERT_EQUAL(cChar::strcmp(kept, XSTL_STRING("kept")), 0);
+        other.rearrangeStringVector();
+        TESTS_ASSERT_EQUAL(other, "Kept");
+
+        // A const pointer of an original survives changes of its copies
+        const cString original(XSTL_STRING("original"));
+        const character* pointer = buffer(original);
+        for (uint i = 0; i < 4; i++)
+        {
+            cString change(original);
+            change[0] = XSTL_CHAR('X');
+            change += original;
+        }
+        TESTS_ASSERT(buffer(original) == pointer);
+        TESTS_ASSERT_EQUAL(cChar::strcmp(pointer, XSTL_STRING("original")), 0);
+
+        // The empty string with a buffer of its own page size
+        const cString paged(XSTL_STRING(""), 17);
+        cString empty(paged);
+        TESTS_ASSERT(buffer(empty) == buffer(paged));
+        TESTS_ASSERT(empty == cString() && empty == paged);
+        empty += XSTL_CHAR('e');
+        TESTS_ASSERT_EQUAL(empty, "e");
+        TESTS_ASSERT_EQUAL(empty.m_buffer->getPageSize(), 17);
+        TESTS_ASSERT_EQUAL(paged.length(), 0);
+    }
+
 #endif // XSTL_HAS_CXX11
+
+    /** @brief Different strings which share a buffer are independent objects
+     *         on different threads. */
+    void test_shared_threads()
+    {
+        enum { THREADS = 4 };
+        for (uint round = 0; round < 4; round++)
+        {
+            cString* source = new cString(XSTL_STRING("shared between threads"));
+            const cString kept(*source);
+            cSharingThread arguments[THREADS];
+            for (uint i = 0; i < THREADS; i++)
+            {
+                arguments[i].source = &kept;
+                arguments[i].own = new cString(*source);
+                arguments[i].failed = false;
+            }
+            delete source;
+            cThread threads[THREADS];
+            for (uint i = 0; i < THREADS; i++)
+                threads[i].execute(sharingRoutine, &arguments[i]);
+            for (uint i = 0; i < THREADS; i++)
+                threads[i].wait();
+            for (uint i = 0; i < THREADS; i++)
+                TESTS_ASSERT(!arguments[i].failed);
+            TESTS_ASSERT_EQUAL(kept, "shared between threads");
+            TESTS_ASSERT_EQUAL(kept.m_buffer->m_references, 1);
+        }
+    }
 
     void test_string_buffers()
     {
@@ -622,7 +859,10 @@ public:
         test_equality();
         #ifdef XSTL_HAS_CXX11
         test_move();
+        test_copy_on_write();
+        test_writable_buffers();
         #endif
+        test_shared_threads();
         test_string_buffers();
         test_left();
         test_trim();

@@ -51,5 +51,6 @@ ParserException::ParserException(char * file, uint32 line, const cString& filena
 
 const character* ParserException::getMessage()
 {
-    return m_message.getBuffer();
+    // Read access: the non-const getBuffer() would take a private buffer
+    return static_cast<const cString&>(m_message).getBuffer();
 }
