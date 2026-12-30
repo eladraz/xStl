@@ -31,6 +31,8 @@
 
 #include "xStl/xStlPrecompiled.h"
 
+#include <errno.h>
+
 #include "xStl/types.h"
 #include "xStl/data/string.h"
 #include "xStl/data/list.h"
@@ -162,6 +164,13 @@ int64 cPosixProcess::getRandom(void* buf, uint64 length, uint flags)
 {
     XSTL_THROW(cException, EXCEPTION_FAILED);
     return -1;
+}
+
+int64 cPosixProcess::executablePath(char* buf, uint64 length)
+{
+    (void)buf;
+    (void)length;
+    return -ENOSYS;
 }
 
 int cPosixProcess::getEnvironment(cList<cString>& out)

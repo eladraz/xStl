@@ -249,6 +249,16 @@ public:
      */
     static int getEnvironment(cList<cString>& out);
 
+    /**
+     * @brief The absolute path of the running executable, with a NUL
+     *    terminator in 'buf'. Linux reads /proc/self/exe; Darwin asks
+     *    _NSGetExecutablePath and resolves the result with realpath(3). Other
+     *    hosts return -ENOSYS. A path that does not fit 'length' bytes with its
+     *    terminator is -ENAMETOOLONG.
+     * @return The length of the path without the terminator, or -errno.
+     */
+    static int64 executablePath(char* buf, uint64 length);
+
     //
     // Program image
     //

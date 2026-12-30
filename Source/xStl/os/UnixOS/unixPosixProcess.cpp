@@ -45,8 +45,10 @@
 #include <unistd.h>
 #include <errno.h>
 #include <sched.h>
+#include <limits.h>
 #ifdef __APPLE__
 #include <stdlib.h>
+#include <mach-o/dyld.h>
 #include <sys/random.h>
 #include <sys/sysctl.h>
 #endif
@@ -528,6 +530,47 @@ int64 cPosixProcess::getRandom(void* buf, uint64 length, uint flags)
     (void)flags;
     return -ENOSYS;
 #endif
+}
+
+int64 cPosixProcess::executablePath(char* buf, uint64 length)
+{
+    char path[PATH_MAX];
+#if defined(__APPLE__)
+    char raw[PATH_MAX];
+    uint32_t rawLength = sizeof(raw);
+    if (_NSGetExecutablePath(raw, &rawLength) != 0)
+    {
+        return -(int64)ENAMETOOLONG;
+    }
+    if (realpath(raw, path) == NULL)
+    {
+        return POSIX_RESULT_ERRNO();
+    }
+    const uint64 count = strlen(path);
+#elif defined(__linux__)
+    const ssize_t n = readlink("/proc/self/exe", path, sizeof(path) - 1);
+    if (n < 0)
+    {
+        return POSIX_RESULT_ERRNO();
+    }
+    if ((size_t)n >= sizeof(path) - 1)
+    {
+        return -(int64)ENAMETOOLONG;
+    }
+    path[n] = 0;
+    const uint64 count = (uint64)n;
+#else
+    (void)buf;
+    (void)length;
+    (void)path;
+    return -(int64)ENOSYS;
+#endif
+    if (count + 1 > length)
+    {
+        return -(int64)ENAMETOOLONG;
+    }
+    memcpy(buf, path, count + 1);
+    return (int64)count;
 }
 
 int cPosixProcess::getEnvironment(cList<cString>& out)

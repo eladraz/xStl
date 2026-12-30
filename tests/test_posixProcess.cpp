@@ -45,6 +45,8 @@
 #include <signal.h>
 #include <string.h>
 #include <time.h>
+#include <sys/stat.h>
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 
@@ -131,6 +133,22 @@ public:
         TESTS_ASSERT(osError == 0);
         TESTS_ASSERT(WIFSIGNALED(rawStatus));
         TESTS_ASSERT(WTERMSIG(rawStatus) == SIGABRT);
+    }
+
+        // The executable path is absolute, names a regular file that can run, and needs its terminator in the buffer.
+        void test_executablePath()
+    {
+        char path[4096];
+        const int64 length = cPosixProcess::executablePath(path, sizeof(path));
+        TESTS_ASSERT(length > 0);
+        TESTS_ASSERT(path[0] == '/');
+        TESTS_ASSERT((int64)strlen(path) == length);
+        struct stat st;
+        TESTS_ASSERT(stat(path, &st) == 0);
+        TESTS_ASSERT(S_ISREG(st.st_mode));
+        TESTS_ASSERT(access(path, X_OK) == 0);
+        TESTS_ASSERT(cPosixProcess::executablePath(path, (uint64)length) == -ENAMETOOLONG);
+        TESTS_ASSERT(cPosixProcess::executablePath(path, (uint64)length + 1) == length);
     }
 
         void test_uname()
@@ -373,6 +391,7 @@ public:
         test_sigkillDispositionRejected();
         test_raiseDefaultInChild();
         test_uname();
+        test_executablePath();
         test_rlimit();
         test_hostStructures();
         test_affinity();

@@ -43,6 +43,7 @@
 #define _GNU_SOURCE
 #endif
 #include "xStl/os/childProcess.h"
+#include "xStl/os/posixProcess.h"
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -56,9 +57,6 @@
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef __APPLE__
-#include <mach-o/dyld.h>
-#endif
 #if defined(__linux__) && defined(__GLIBC__)
 #include <features.h>
 #if __GLIBC_PREREQ(2, 34)
@@ -154,15 +152,7 @@ bool siblingPath(const cString& name, char* path, size_t cap)
     filename[name.length()] = 0;
     if (!strcmp(filename, ".") || !strcmp(filename, "..")) return false;
     char executable[PATH_MAX];
-#ifdef __APPLE__
-    uint32_t length = sizeof(executable);
-    char raw[PATH_MAX];
-    if (_NSGetExecutablePath(raw, &length) || !realpath(raw, executable)) return false;
-#else
-    ssize_t length = readlink("/proc/self/exe", executable, sizeof(executable)-1);
-    if (length <= 0 || (size_t)length >= sizeof(executable)-1) return false;
-    executable[length] = 0;
-#endif
+    if (cPosixProcess::executablePath(executable, sizeof(executable)) <= 0) return false;
     char* slash = strrchr(executable, '/');
     if (!slash) return false;
     size_t dir = slash - executable + 1, len = strlen(filename);
