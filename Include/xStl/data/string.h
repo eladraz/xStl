@@ -252,6 +252,17 @@ public:
      */
     cString(const cString& other);
 
+#ifdef XSTL_HAS_CXX11
+    /**
+     * @brief Move-constructor. Takes the memory of another string, without
+     *    copying it.
+     *
+     * @param other The string to take. It is left empty, with the default page
+     *    size.
+     */
+    cString(cString&& other) noexcept;
+#endif
+
     /**
      * @brief Destructor. Free up class memory.
      */
@@ -557,6 +568,16 @@ public:
      * @return A reference to this string.
      */
     cString& operator = (const cString& other);
+#ifdef XSTL_HAS_CXX11
+    /**
+     * @brief Move assignment. Takes the memory of 'other', without copying it.
+     *
+     * @param other The string to take. It is left empty, with the default page
+     *    size.
+     * @return A reference to this string.
+     */
+    cString& operator = (cString&& other) noexcept;
+#endif
     /**
      * @brief Assignment operator. Copy a null-terminated string into this
      *    string object.
@@ -759,6 +780,30 @@ private:
  * The trivial accessors and the equality are inline: name lookups call them in
  * their inner loops.
  */
+#ifdef XSTL_HAS_CXX11
+inline cString::cString(cString&& other) noexcept :
+    m_buffer(other.m_buffer),
+    m_stringLength(other.m_stringLength)
+{
+    // A NULL buffer is an empty string
+    other.m_buffer = NULL;
+    other.m_stringLength = 0;
+}
+
+inline cString& cString::operator = (cString&& other) noexcept
+{
+    if (this != &other)
+    {
+        delete m_buffer;
+        m_buffer = other.m_buffer;
+        m_stringLength = other.m_stringLength;
+        other.m_buffer = NULL;
+        other.m_stringLength = 0;
+    }
+    return *this;
+}
+#endif // XSTL_HAS_CXX11
+
 inline uint cString::length() const
 {
     // Do some assertion

@@ -775,7 +775,10 @@ cString & cString::operator += (const character ch)
 
 cString cString::operator + (const cString& other) const
 {
-    return cString(*this) += other;
+    // Return the local itself: the reference returned by += would be copied
+    cString result(*this);
+    result += other;
+    return result;
 }
 
 cString cString::operator + (const character* string) const
@@ -794,7 +797,9 @@ cString cString::operator + (const character ch) const
         return *this;
     }
 
-    return cString(*this) += ch;
+    cString result(*this);
+    result += ch;
+    return result;
 }
 
 

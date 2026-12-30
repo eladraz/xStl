@@ -364,6 +364,62 @@ public:
         #endif
     }
 
+#ifdef XSTL_HAS_CXX11
+    /** @brief A move takes the buffer and leaves a usable empty string. */
+    void test_move()
+    {
+        cString source(XSTL_STRING("moved"), 17);
+        const character* characters = static_cast<const cString&>(source).getBuffer();
+
+        cString target(t_move(source));
+        TESTS_ASSERT(static_cast<const cString&>(target).getBuffer() == characters);
+        TESTS_ASSERT_EQUAL(target, "moved");
+        TESTS_ASSERT_EQUAL(target.length(), 5);
+        check_moved_from(source);
+
+        cString assigned(XSTL_STRING("previous value"));
+        assigned = t_move(target);
+        TESTS_ASSERT(static_cast<const cString&>(assigned).getBuffer() == characters);
+        TESTS_ASSERT_EQUAL(assigned, "moved");
+        TESTS_ASSERT_EQUAL(assigned.m_buffer->getPageSize(), 17);
+        check_moved_from(target);
+
+        cString& alias = assigned;
+        assigned = t_move(alias);
+        TESTS_ASSERT_EQUAL(assigned, "moved");
+
+        cString empty;
+        assigned = t_move(empty);
+        TESTS_ASSERT_EQUAL(assigned.length(), 0);
+        check_moved_from(empty);
+
+        // Arrays move their elements when they grow
+        cArray<cString> array;
+        array.append(cString(XSTL_STRING("first")));
+        const character* first = static_cast<const cString&>(array[0]).getBuffer();
+        for (uint i = 0; i < 1000; i++)
+            array.append(cString(i));
+        TESTS_ASSERT(static_cast<const cString&>(array[0]).getBuffer() == first);
+        TESTS_ASSERT_EQUAL(array[1000], "999");
+    }
+
+    /** @brief A moved-from string is an empty string. */
+    void check_moved_from(cString& value)
+    {
+        TESTS_ASSERT(value.m_buffer == NULL);
+        TESTS_ASSERT_EQUAL(value.length(), 0);
+        TESTS_ASSERT_EQUAL(static_cast<const cString&>(value).getBuffer()[0], 0);
+        TESTS_ASSERT_EQUAL(value, cString());
+        cString copy(value);
+        copy += XSTL_CHAR('c');
+        TESTS_ASSERT_EQUAL(copy, "c");
+        value += copy;
+        TESTS_ASSERT_EQUAL(value, "c");
+        value = XSTL_STRING("");
+        TESTS_ASSERT_EQUAL(value.length(), 0);
+    }
+#endif // XSTL_HAS_CXX11
+
     void test_string_buffers()
     {
         const cString input("cat");
@@ -564,6 +620,9 @@ public:
         test_self_append();
         test_reserved_buffers();
         test_equality();
+        #ifdef XSTL_HAS_CXX11
+        test_move();
+        #endif
         test_string_buffers();
         test_left();
         test_trim();
