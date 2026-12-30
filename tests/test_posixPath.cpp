@@ -371,6 +371,9 @@ public:
         dirfd = open("pp_list", O_RDONLY);
         TESTS_ASSERT(dirfd >= 0);
         TESTS_ASSERT(cPosixPath::getdents64(dirfd, buf, 8) == -EINVAL);
+        // the refused call does not move the position: the listing still starts at the first entry
+        TESTS_ASSERT(countDirEntries(dirfd, 64, hasDot, hasDotDot, hasA, hasB) == 4);
+        TESTS_ASSERT(hasDot && hasDotDot && hasA && hasB);
         TESTS_ASSERT(close(dirfd) == 0);
         int filefd = open("pp_list/a.txt", O_RDONLY);
         TESTS_ASSERT(filefd >= 0);

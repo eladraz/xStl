@@ -351,6 +351,8 @@ static int64 darwinGetdents64(int64 fd, void* buf, uint64 len)
     }
     if (readError != 0 && used == 0)
     {
+        // The stream moved the shared offset: put it back, so a later call starts at the same entry
+        lseek((int)fd, resume, SEEK_SET);
         closedir(dir);
         return -(int64)readError;
     }
