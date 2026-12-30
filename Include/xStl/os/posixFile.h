@@ -181,11 +181,23 @@ public:
     /**
      * @brief fallocate(2). 'mode' is the host FALLOC_FL_* mask, 'offset' and
      *    'length' are in bytes. Returns 0 or -errno. Darwin supports mode 0
-     *    only (others -EOPNOTSUPP): it preallocates the space past the current
-     *    end of the file and extends the file to offset+length. Space inside
-     *    the existing file is not preallocated.
+     *    and FALLOC_FL_KEEP_SIZE (the Linux values 1), which preallocate the
+     *    space past the current end of the file (the file is extended to
+     *    offset+length only for mode 0), and FALLOC_FL_PUNCH_HOLE (value 2,
+     *    with KEEP_SIZE) which frees the range through F_PUNCHHOLE. Other
+     *    modes are -EOPNOTSUPP. Space inside the existing file is not
+     *    preallocated.
      */
     static int64 fallocate(int fd, int mode, int64 offset, int64 length);
+
+    /**
+     * @brief The path of the file open on 'fd', with a NUL terminator in
+     *    'buf'. Linux reads the link /proc/self/fd/<fd>; Darwin uses
+     *    fcntl(F_GETPATH). Other hosts return -ENOSYS. Descriptors without a
+     *    path (pipes, sockets) give the host's answer, as readlink does.
+     * @return The length of the path without the terminator, or -errno.
+     */
+    static int64 fdPath(int fd, char* buf, uint64 length);
 
     /**
      * @brief posix_fadvise(3) with the host POSIX_FADV_* 'advice'. Returns 0

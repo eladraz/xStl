@@ -450,10 +450,10 @@ public:
                                            8192) == 0);
         TESTS_ASSERT(cPosixFile::lseek(fd, 0, SEEK_END) == 4096);
 #else
-        // Darwin: any mode other than 0 is not supported
-        TESTS_ASSERT(cPosixFile::fallocate((int)fd, 1, 0, 8192) ==
-                     -EOPNOTSUPP);
+        // Darwin: KEEP_SIZE preallocates past the end and keeps the size; a mode outside the Linux set is not supported
+        TESTS_ASSERT(cPosixFile::fallocate((int)fd, 1, 0, 8192) == 0);
         TESTS_ASSERT(cPosixFile::lseek(fd, 0, SEEK_END) == 4096);
+        TESTS_ASSERT(cPosixFile::fallocate((int)fd, 4, 0, 8192) == -EOPNOTSUPP);
 #endif
 
         TESTS_ASSERT(cPosixFile::fallocate(-1, 0, 0, 16) == -EBADF);
@@ -609,11 +609,63 @@ public:
     }
 #endif
 
+#if POSIX_FILE_TEST_UNIX
     // Perform the test
+    // fdPath names the file of a descriptor by its base name; a buffer one byte short is ENAMETOOLONG, a closed
+    // descriptor is an error.
+    void test_fdPath()
+    {
+        cTempPath path;
+        int64 fd = cPosixFile::openAt(AT_FDCWD, path.get(), O_CREAT | O_RDWR, 0600);
+        TESTS_ASSERT(fd >= 0);
+        char buf[4096];
+        const int64 length = cPosixFile::fdPath(static_cast<int>(fd), buf, sizeof(buf));
+        TESTS_ASSERT(length > 0);
+        TESTS_ASSERT((int64)strlen(buf) == length);
+        const char* base = strrchr(path.get(), '/');
+        TESTS_ASSERT(base != NULL);
+        const char* name = strrchr(buf, '/');
+        TESTS_ASSERT(name != NULL && strcmp(name, base) == 0);
+        TESTS_ASSERT(cPosixFile::fdPath(static_cast<int>(fd), buf, (uint64)length) == -ENAMETOOLONG);
+        TESTS_ASSERT(cPosixFile::close(static_cast<int>(fd)) == 0);
+        TESTS_ASSERT(cPosixFile::fdPath(static_cast<int>(fd), buf, sizeof(buf)) < 0);
+    }
+
+    // fallocate: KEEP_SIZE reserves the space past the end and keeps the size; PUNCH_HOLE needs KEEP_SIZE and keeps
+    // the size and the bytes outside the hole.
+    void test_fallocateModes()
+    {
+        cTempPath path;
+        int64 fd = cPosixFile::openAt(AT_FDCWD, path.get(), O_CREAT | O_RDWR, 0600);
+        TESTS_ASSERT(fd >= 0);
+        const int gfd = static_cast<int>(fd);
+        char data[16384];
+        memset(data, 'x', sizeof(data));
+        TESTS_ASSERT(cPosixFile::write(gfd, data, sizeof(data)) == (int64)sizeof(data));
+        TESTS_ASSERT(cPosixFile::fallocate(gfd, 1, sizeof(data), 4096) == 0);
+        TESTS_ASSERT(cPosixFile::lseek(gfd, 0, SEEK_END) == (int64)sizeof(data));
+        TESTS_ASSERT(cPosixFile::fallocate(gfd, 2, 0, 4096) == -EOPNOTSUPP);
+        TESTS_ASSERT(cPosixFile::fallocate(gfd, 3, 0, 0) == -EINVAL);
+        TESTS_ASSERT(cPosixFile::fallocate(gfd, 3, 0, 4096) == 0);
+        TESTS_ASSERT(cPosixFile::lseek(gfd, 0, SEEK_END) == (int64)sizeof(data));
+        char back[4096];
+        TESTS_ASSERT(cPosixFile::pread(gfd, back, sizeof(back), 0) == (int64)sizeof(back));
+        for (uint i = 0; i < sizeof(back); i++)
+        {
+            TESTS_ASSERT(back[i] == 0);
+        }
+        TESTS_ASSERT(cPosixFile::pread(gfd, back, sizeof(back), 4096) == (int64)sizeof(back));
+        TESTS_ASSERT(back[0] == 'x' && back[sizeof(back) - 1] == 'x');
+        TESTS_ASSERT(cPosixFile::close(gfd) == 0);
+    }
+#endif
+
     virtual void test()
     {
 #if POSIX_FILE_TEST_UNIX
         test_fileRoundTrip();
+        test_fdPath();
+        test_fallocateModes();
         test_badFileDescriptor();
         test_pipeVectors();
         test_pipe2Flags();

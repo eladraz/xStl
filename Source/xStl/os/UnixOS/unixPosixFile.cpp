@@ -56,6 +56,7 @@
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #ifdef __APPLE__
 #include <limits.h>
 #endif
@@ -105,7 +106,24 @@ enum {
     DARWIN_F_FULLFSYNC      = 51,   // F_FULLFSYNC
     DARWIN_F_PEOFPOSMODE    = 3,    // F_PEOFPOSMODE: allocate after the end of file
     DARWIN_F_ALLOCATECONTIG = 0x2,  // F_ALLOCATECONTIG: prefer contiguous blocks
-    DARWIN_F_ALLOCATEALL    = 0x4   // F_ALLOCATEALL: all of the request or none
+    DARWIN_F_ALLOCATEALL    = 0x4,  // F_ALLOCATEALL: all of the request or none
+    DARWIN_F_GETPATH        = 50,   // F_GETPATH: the path of the file of a descriptor
+    DARWIN_F_PUNCHHOLE      = 99    // F_PUNCHHOLE: free a range of a file (APFS)
+};
+
+// The FALLOC_FL_* modes of Linux, which fallocate takes on every host
+enum {
+    FALLOC_MODE_KEEP_SIZE  = 0x1,   // FALLOC_FL_KEEP_SIZE
+    FALLOC_MODE_PUNCH_HOLE = 0x2    // FALLOC_FL_PUNCH_HOLE (needs KEEP_SIZE)
+};
+
+// Argument of F_PUNCHHOLE (same layout as the system's fpunchhole_t)
+struct cDarwinPunchHole
+{
+    uint32 flags;
+    uint32 reserved;
+    int64 offset;
+    int64 length;
 };
 
 // Argument of F_PREALLOCATE (same layout as the system's fstore_t)
@@ -229,13 +247,15 @@ static int64 darwinFdatasync(int fd)
     return posixResult(::fsync(fd));
 }
 
-// fallocate with mode 0: the space past the current end of the file is
-// preallocated, then the file is extended to offset+length. Space inside the
-// existing file is not preallocated.
+// fallocate for the modes 0, KEEP_SIZE and PUNCH_HOLE|KEEP_SIZE. Mode 0 preallocates the space past the current end of
+// the file, then extends the file to offset+length; KEEP_SIZE preallocates the same space and leaves the size. Space
+// inside the existing file is not preallocated. PUNCH_HOLE frees the range with F_PUNCHHOLE.
 static int64 darwinFallocate(int fd, int mode, int64 offset, int64 length)
 {
     const int64 maxOffset = 0x7fffffffffffffffLL;
-    if (mode != 0)
+    const bool keepSize = (mode & FALLOC_MODE_KEEP_SIZE) != 0;
+    const bool punch = (mode & FALLOC_MODE_PUNCH_HOLE) != 0;
+    if ((mode & ~(FALLOC_MODE_KEEP_SIZE | FALLOC_MODE_PUNCH_HOLE)) != 0 || (punch && !keepSize))
     {
         return -(int64)EOPNOTSUPP;
     }
@@ -246,6 +266,15 @@ static int64 darwinFallocate(int fd, int mode, int64 offset, int64 length)
     if (length > maxOffset - offset)
     {
         return -(int64)EFBIG;
+    }
+    if (punch)
+    {
+        cDarwinPunchHole hole = { 0, 0, offset, length };
+        if (fcntl(fd, DARWIN_F_PUNCHHOLE, &hole) == -1)
+        {
+            return -(int64)errno;
+        }
+        return 0;
     }
     struct stat st;
     if (fstat(fd, &st) != 0)
@@ -279,7 +308,7 @@ static int64 darwinFallocate(int fd, int mode, int64 offset, int64 length)
     {
         return -(int64)ENOSPC;
     }
-    if (ftruncate(fd, (off_t)end) != 0)
+    if (!keepSize && ftruncate(fd, (off_t)end) != 0)
     {
         return -(int64)errno;
     }
@@ -521,6 +550,41 @@ int64 cPosixFile::ppoll(void* pollfds, uint64 count, const int64* timeoutNs)
     return darwinPpoll(pollfds, count, timeoutNs);
 #else
     (void)pollfds; (void)count; (void)timeoutNs;
+    return -(int64)ENOSYS;
+#endif
+}
+
+int64 cPosixFile::fdPath(int fd, char* buf, uint64 length)
+{
+#if defined(__linux__)
+    char link[64];
+    snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+    const ssize_t n = readlink(link, buf, length);
+    if (n < 0)
+    {
+        return -(int64)errno;
+    }
+    if ((uint64)n >= length)
+    {
+        return -(int64)ENAMETOOLONG;
+    }
+    buf[n] = 0;
+    return (int64)n;
+#elif defined(__APPLE__)
+    char path[PATH_MAX];
+    if (fcntl(fd, DARWIN_F_GETPATH, path) == -1)
+    {
+        return -(int64)errno;
+    }
+    const uint64 count = strlen(path);
+    if (count >= length)
+    {
+        return -(int64)ENAMETOOLONG;
+    }
+    memcpy(buf, path, count + 1);
+    return (int64)count;
+#else
+    (void)fd; (void)buf; (void)length;
     return -(int64)ENOSYS;
 #endif
 }

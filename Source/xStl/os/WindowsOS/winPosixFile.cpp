@@ -42,6 +42,8 @@
  *
  * Author: Elad Raz <e@eladraz.com>
  */
+#include <errno.h>
+
 #include "xStl/types.h"
 #include "xStl/except/trace.h"
 #include "xStl/except/exception.h"
@@ -154,6 +156,12 @@ int64 cPosixFile::ppoll(void* pollfds, uint64 count, const int64* timeoutNs)
 int64 cPosixFile::fallocate(int fd, int mode, int64 offset, int64 length)
 {
     POSIX_FILE_UNSUPPORTED();
+}
+
+int64 cPosixFile::fdPath(int fd, char* buf, uint64 length)
+{
+    (void)fd; (void)buf; (void)length;
+    return -ENOSYS;
 }
 
 int64 cPosixFile::fadvise(int fd, int64 offset, int64 length, int advice)
