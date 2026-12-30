@@ -300,18 +300,6 @@ cString::~cString()
     delete m_buffer;
 }
 
-uint cString::length() const
-{
-    // Do some assertion
-    ASSERT_MSG(getBuffer()[m_stringLength] == cChar::getNullCharacter(),
-               XSTL_STRING("cString: Null-terminating character couldn't be found."));
-    ASSERT_MSG(cChar::getStrlen(getBuffer()) == m_stringLength,
-               XSTL_STRING("cString: String length is invalid"));
-
-    // Return the cached value of the string length
-    return m_stringLength;
-}
-
 cString cString::mid(uint index, int size) const
 {
     // In case the size is negative...
@@ -687,13 +675,6 @@ character* cString::getBuffer(const uint lockSize /* = 0*/)
     }
 }
 
-const character* cString::getBuffer() const
-{
-    // Immutable storage also serves const readers during static initialization.
-    static const character empty[1] = { 0 };
-    return m_buffer == NULL ? empty : m_buffer->getBuffer();
-}
-
 void cString::rearrangeStringVector()
 {
     if (m_buffer == NULL) return;
@@ -750,15 +731,6 @@ cString & cString::operator = (const character* other)
     // Using the cString assignment operator
     *this = cString(other);
     return *this;
-}
-
-bool cString::operator == (const cString& other) const
-{
-    if (this != &other)
-    {
-        return (compare(other) == cString::EqualTo);
-    }
-    return true;
 }
 
 bool cString::operator < (const cString& other) const
@@ -829,18 +801,6 @@ cString cString::operator + (const character ch) const
 character& cString::operator[] (const int index)
 {
     if (m_buffer == NULL) createEmptyString(DefaultStringPage);
-    ASSERT(index >= 0);
-    ASSERT(index <= (int)m_buffer->getSize());
-    return (*m_buffer)[index];
-}
-
-character cString::operator [] (const int index) const
-{
-    if (m_buffer == NULL)
-    {
-        if (index != 0) XSTL_THROW(cException, EXCEPTION_OUT_OF_RANGE);
-        return cChar::getNullCharacter();
-    }
     ASSERT(index >= 0);
     ASSERT(index <= (int)m_buffer->getSize());
     return (*m_buffer)[index];

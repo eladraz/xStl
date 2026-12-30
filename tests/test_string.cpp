@@ -326,6 +326,44 @@ public:
         TESTS_ASSERT_EQUAL(assigned.length(), 0);
     }
 
+    /** @brief Equality compares the lengths and the characters; the order is
+     *         that of compare(). */
+    void test_equality()
+    {
+        // Equal strings in buffers of different sizes
+        const cString left(XSTL_STRING("addEventListener"));
+        cString right(XSTL_STRING("addEventListener"), 1000);
+        right.getBuffer(500);
+        TESTS_ASSERT(left == right && right == left && !(left != right));
+        TESTS_ASSERT(left >= right && left <= right);
+        TESTS_ASSERT_EQUAL(left.compare(right), cString::EqualTo);
+
+        // Prefixes, a difference at each end and case
+        const cString prefix(XSTL_STRING("addEvent"));
+        TESTS_ASSERT(left != prefix && prefix != left);
+        TESTS_ASSERT_EQUAL(prefix.compare(left), cString::LowerThan);
+        TESTS_ASSERT_EQUAL(left.compare(prefix), cString::GreaterThan);
+        TESTS_ASSERT(left != cString(XSTL_STRING("AddEventListener")));
+        TESTS_ASSERT(left != cString(XSTL_STRING("addEventListeneR")));
+        TESTS_ASSERT(left != cString(XSTL_STRING("addEventListene!")));
+
+        // The two representations of the empty string
+        const cString empty;
+        const cString paged(XSTL_STRING(""), 17);
+        TESTS_ASSERT(empty.m_buffer == NULL && paged.m_buffer != NULL);
+        TESTS_ASSERT(empty == paged && paged == empty && empty == empty);
+        TESTS_ASSERT(empty != left && left != empty);
+        TESTS_ASSERT(paged != left && left != paged);
+
+        #ifdef XSTL_UNICODE
+        // Characters which differ only above the low byte
+        const cString alef((character)0x05d0);
+        const cString other((character)0x04d0);
+        TESTS_ASSERT(alef != other);
+        TESTS_ASSERT(alef == cString((character)0x05d0));
+        #endif
+    }
+
     void test_string_buffers()
     {
         const cString input("cat");
@@ -525,6 +563,7 @@ public:
         test_empty_storage();
         test_self_append();
         test_reserved_buffers();
+        test_equality();
         test_string_buffers();
         test_left();
         test_trim();
