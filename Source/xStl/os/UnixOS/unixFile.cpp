@@ -89,12 +89,23 @@ static int openFileHandle(const cString& filename, const uint flags)
     if (flags & cFile::APPEND)
         o_flags|= O_APPEND;
 
+    if (flags & cFile::PRIVATE)
+    {
+#ifdef O_NOFOLLOW
+        o_flags |= O_NOFOLLOW | O_NONBLOCK;
+#else
+        errno = ENOTSUP;
+        return INVALID_FILE_HANDLE;
+#endif
+    }
+
     const cNString path = cUtf16::toUtf8(filename);
     if (flags & cFile::CREATE)
     {
         // O_TRUNC requires write access. Keep CREATE with a read-only
         // result working without relying on O_RDONLY | O_TRUNC.
-        if (!(flags & (cFile::APPEND | cFile::WRITE | cFile::READWRITE)))
+        if (!(flags & (cFile::APPEND | cFile::WRITE | cFile::READWRITE)) &&
+            !(flags & (cFile::PRIVATE | cFile::EXCLUSIVE)))
         {
             int created = ::open(path.getBuffer(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
             if (created < 0)
@@ -103,10 +114,30 @@ static int openFileHandle(const cString& filename, const uint flags)
             return ::open(path.getBuffer(), o_flags);
         }
         o_flags |= O_CREAT;
-        if (!(flags & cFile::APPEND))
+        if (flags & cFile::EXCLUSIVE) o_flags |= O_EXCL;
+        if (!(flags & cFile::APPEND) && (flags & (cFile::WRITE | cFile::READWRITE)) &&
+            !(flags & cFile::PRIVATE))
             o_flags |= O_TRUNC;
     }
-    return ::open(path.getBuffer(), o_flags, 0666);
+    int handle = ::open(path.getBuffer(), o_flags, flags & cFile::PRIVATE ? 0600 : 0666);
+    if (handle == INVALID_FILE_HANDLE || !(flags & cFile::PRIVATE)) return handle;
+    struct stat info;
+    if (fstat(handle, &info) || !S_ISREG(info.st_mode) || info.st_nlink != 1 ||
+        info.st_uid != geteuid())
+    {
+        errno = EACCES;
+        ::close(handle);
+        return INVALID_FILE_HANDLE;
+    }
+    if (fchmod(handle, 0600)) { ::close(handle); return INVALID_FILE_HANDLE; }
+    if ((flags & cFile::CREATE) && !(flags & cFile::APPEND) &&
+        (flags & (cFile::WRITE | cFile::READWRITE)) &&
+        (ftruncate(handle, 0) || lseek(handle, 0, SEEK_SET) < 0))
+    {
+        ::close(handle);
+        return INVALID_FILE_HANDLE;
+    }
+    return handle;
 }
 
 cFile::cFile(const cString& filename,

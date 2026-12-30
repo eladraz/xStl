@@ -87,6 +87,16 @@ void cFileStream::open(const cString& filename,
     m_file = cFilePtr(new cFile(filename, flags));
 }
 
+bool cFileStream::openPrivate(const cString& filename, const uint flags)
+{
+    try
+    {
+        open(filename, flags | cFile::PRIVATE);
+        return isOpen();
+    }
+    catch (...) { return false; }
+}
+
 void cFileStream::close()
 {
     CHECK(isOpen());

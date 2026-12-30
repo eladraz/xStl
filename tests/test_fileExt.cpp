@@ -48,7 +48,12 @@
 #include "xStl/os/os.h"
 #include "xStl/os/file.h"
 #include "xStl/os/filename.h"
+#include "xStl/stream/fileStream.h"
+#if defined(XSTL_LINUX) || defined(XSTL_MACOSX)
+#include "xStl/os/posixPath.h"
+#endif
 #include "xStl/data/string.h"
+#include "xStl/data/nstring.h"
 #include "xStl/except/trace.h"
 #include "xStl/except/assert.h"
 #include "tests.h"
@@ -209,6 +214,66 @@ public:
         TESTS_ASSERT(object.isOpen());
     }
 
+    // Private opens reject symlinks and expose only owner-private data.
+    void test_privateFile()
+    {
+        cTempFile file(makePath(".private"));
+        {
+            cFile output;
+            int osError = -1;
+            TESTS_ASSERT(output.tryOpen(file.getPath(), cFile::WRITE | cFile::CREATE |
+                                       cFile::PRIVATE, osError));
+            TESTS_ASSERT_EQUAL(osError, 0);
+            output.writeAll("safe", 4);
+        }
+        {
+            cFile input;
+            int osError = -1;
+            TESTS_ASSERT(input.tryOpen(file.getPath(), cFile::READ | cFile::PRIVATE, osError));
+            TESTS_ASSERT_EQUAL(osError, 0);
+            uint8 bytes[4] = {0};
+            TESTS_ASSERT_EQUAL(input.read(bytes, sizeof(bytes)), sizeof(bytes));
+            TESTS_ASSERT_EQUAL(bytes[0], (uint8)'s');
+            TESTS_ASSERT_EQUAL(bytes[3], (uint8)'e');
+        }
+#if defined(XSTL_LINUX) || defined(XSTL_MACOSX)
+        cTempFile link(makePath(".link"));
+        const cNString target = cNString::fromString(file.getPath());
+        const cNString linked = cNString::fromString(link.getPath());
+        TESTS_ASSERT_EQUAL(cPosixPath::symlinkAt(target.getBuffer(), -100,
+                                                 linked.getBuffer()), 0);
+        cFile input;
+        int osError = 0;
+        TESTS_ASSERT(!input.tryOpen(link.getPath(), cFile::READ | cFile::PRIVATE, osError));
+        TESTS_ASSERT(cFile::deleteFile(link.getPath()));
+        cTempFile fifo(makePath(".fifo"));
+        const cNString fifoPath = cNString::fromString(fifo.getPath());
+        TESTS_ASSERT_EQUAL(cPosixPath::makeFifo(fifoPath.getBuffer(), 0600), 0);
+        osError = 0;
+        TESTS_ASSERT(!input.tryOpen(fifo.getPath(), cFile::READ | cFile::PRIVATE, osError));
+        TESTS_ASSERT(cFile::deleteFile(fifo.getPath()));
+#endif
+        // The stream convenience method uses the same private-open checks.
+        cFileStream stream;
+        TESTS_ASSERT(stream.openPrivate(file.getPath(), cFile::READ));
+    }
+
+    // Exclusive creation fails instead of truncating an existing file.
+    void test_exclusiveCreate()
+    {
+        cTempFile file(makePath(".exclusive"));
+        writeFile(file.getPath(), "keep", 4);
+        cFile output;
+        int osError = 0;
+        TESTS_ASSERT(!output.tryOpen(file.getPath(), cFile::WRITE | cFile::CREATE |
+                                     cFile::EXCLUSIVE, osError));
+        TESTS_ASSERT_EQUAL(osError, EEXIST);
+        uint8 bytes[4] = {0};
+        TESTS_ASSERT_EQUAL(readFile(file.getPath(), bytes, sizeof(bytes)), sizeof(bytes));
+        TESTS_ASSERT_EQUAL(bytes[0], (uint8)'k');
+        TESTS_ASSERT_EQUAL(bytes[3], (uint8)'p');
+    }
+
     // The terminal test depends on how the test is run, so only the calls
     // are checked (they must not throw).
     void test_isTerminal()
@@ -226,6 +291,8 @@ public:
         test_renameFile();
         test_tryOpenMissing();
         test_tryOpen();
+        test_privateFile();
+        test_exclusiveCreate();
         test_isTerminal();
     }
 

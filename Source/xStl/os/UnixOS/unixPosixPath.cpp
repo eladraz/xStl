@@ -150,6 +150,11 @@ int64 cPosixPath::unlinkAt(int64 dirfd, const char* path, int flags)
     return posixResult(unlinkat(hostDirFd(dirfd), path, hostAtFlags(flags, AT_REMOVEDIR)));
 }
 
+int64 cPosixPath::makeFifo(const char* path, uint32 mode)
+{
+    return posixResult(::mkfifo(path, (mode_t)mode));
+}
+
 int64 cPosixPath::mkdirAt(int64 dirfd, const char* path, uint32 mode)
 {
     return posixResult(mkdirat(hostDirFd(dirfd), path, (mode_t)mode));

@@ -98,7 +98,11 @@ public:
          *    a missing file). Unix: O_APPEND. Windows: the write right is
          *    FILE_APPEND_DATA without FILE_WRITE_DATA.
          */
-        APPEND      = 64
+        APPEND      = 64,
+        /** @brief Owner-private regular file, rejecting links and tightening permissions. */
+        PRIVATE     = 128,
+        /** @brief Fail when CREATE would overwrite an existing file. */
+        EXCLUSIVE   = 256
     };
 
     /**

@@ -50,6 +50,7 @@
 #include "xStl/os/fileException.h"
 
 #include <errno.h>
+#include <aclapi.h>
 
 /*
  * Map a Windows error code to the errno value reported by tryOpen().
@@ -114,6 +115,7 @@ static cOSDef::fileHandle openFileHandle(const cString& filename,
         if (flags & cFile::WRITE)
             dwDesiredAccess|= writeAccess;
     }
+    if (flags & cFile::PRIVATE) dwDesiredAccess |= WRITE_DAC;
 
     /* fill in the dwSharedMode variable */
     if (flags & cFile::SHARE_READ)
@@ -127,8 +129,8 @@ static cOSDef::fileHandle openFileHandle(const cString& filename,
     if (flags & cFile::CREATE)
     {
         // Append keeps the content, so the file is only created when missing
-        dwCreationDisposition = (flags & cFile::APPEND) ? OPEN_ALWAYS
-                                                        : CREATE_ALWAYS;
+        dwCreationDisposition = (flags & cFile::EXCLUSIVE) ? CREATE_NEW :
+                                ((flags & cFile::APPEND) || (flags & cFile::PRIVATE)) ? OPEN_ALWAYS : CREATE_ALWAYS;
     }
 
     HANDLE handle = CreateFile(OS_CSTRING(filename.getBuffer()),
@@ -136,12 +138,57 @@ static cOSDef::fileHandle openFileHandle(const cString& filename,
                           dwShareMode,
                           NULL,
                           dwCreationDisposition,
-                          FILE_ATTRIBUTE_NORMAL,
+                          FILE_ATTRIBUTE_NORMAL | ((flags & cFile::PRIVATE) ?
+                                                   FILE_FLAG_OPEN_REPARSE_POINT : 0),
                           NULL);
     if (handle == INVALID_FILE_HANDLE)
     {
         lastError = GetLastError();
         return INVALID_FILE_HANDLE;
+    }
+
+    if (flags & cFile::PRIVATE)
+    {
+        BY_HANDLE_FILE_INFORMATION info;
+        bool valid = GetFileType(handle) == FILE_TYPE_DISK &&
+                     GetFileInformationByHandle(handle, &info) &&
+                     !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
+                     info.nNumberOfLinks == 1;
+#if !defined(_WIN32_WCE)
+        BYTE tokenData[1024], aclData[1024];
+        DWORD tokenSize = 0;
+        HANDLE token = NULL;
+        if (valid && OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token) &&
+            GetTokenInformation(token, TokenUser, tokenData, sizeof(tokenData), &tokenSize))
+        {
+            PACL dacl = (PACL)aclData;
+            valid = InitializeAcl(dacl, sizeof(aclData), ACL_REVISION) &&
+                    AddAccessAllowedAce(dacl, ACL_REVISION, GENERIC_ALL,
+                                        ((PTOKEN_USER)tokenData)->User.Sid) &&
+                    SetSecurityInfo(handle, SE_FILE_OBJECT,
+                                    DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                                    NULL, NULL, dacl, NULL) == ERROR_SUCCESS;
+        }
+        else valid = false;
+        if (token) CloseHandle(token);
+#else
+        valid = false;
+#endif
+        if (!valid)
+        {
+            lastError = ERROR_ACCESS_DENIED;
+            CloseHandle(handle);
+            return INVALID_FILE_HANDLE;
+        }
+        if ((flags & cFile::CREATE) && !(flags & cFile::APPEND) &&
+            (flags & (cFile::WRITE | cFile::READWRITE)) &&
+            (SetFilePointer(handle, 0, NULL, FILE_BEGIN) == INVALID_SET_FILE_POINTER ||
+             !SetEndOfFile(handle)))
+        {
+            lastError = GetLastError();
+            CloseHandle(handle);
+            return INVALID_FILE_HANDLE;
+        }
     }
 
     return handle;

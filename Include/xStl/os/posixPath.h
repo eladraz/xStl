@@ -106,6 +106,14 @@ public:
     static int64 mkdirAt(int64 dirfd, const char* path, uint32 mode);
 
     /**
+     * @brief Create a named pipe.
+     * @param path File system path.
+     * @param mode Access mode before applying the process mask.
+     * @return Zero on success or the negated system error.
+     */
+    static int64 makeFifo(const char* path, uint32 mode);
+
+    /**
      * renameat2(2) (glibc wrapper when available, else the system call).
      * @return 0 or -errno.
      */

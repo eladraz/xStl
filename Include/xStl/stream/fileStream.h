@@ -138,6 +138,16 @@ public:
               const uint flags = cFile::READ);
 
     /**
+     * @brief Open a regular profile file without following a symbolic link.
+     * @param filename Path to the profile file.
+     * @param flags READ, WRITE, READWRITE and CREATE as for open().
+     * @return True when the path was opened and verified as a regular file.
+     * @details Tighten file permissions before reading or truncating data.
+     *          Reject symbolic links, reparse points and multiple hard links.
+     */
+    bool openPrivate(const cString& filename, const uint flags);
+
+    /**
      * @brief Close the file if opened.
      */
     void close();
