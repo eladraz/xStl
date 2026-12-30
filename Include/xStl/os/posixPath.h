@@ -33,6 +33,8 @@
 #define __TBA_STL_OS_POSIXPATH_H
 
 #include "xStl/types.h"
+#include "xStl/data/list.h"
+#include "xStl/data/nstring.h"
 
 /**
  * @addtogroup xstl_os
@@ -61,6 +63,14 @@ struct cPosixStat
     int64 mtimeNsec;
     int64 ctimeSec;
     int64 ctimeNsec;
+};
+
+/** One entry of a directory listing (cPosixPath::readDirectory). */
+struct cPosixDirEntry
+{
+    uint64 ino;     /* the inode number of the entry */
+    uint8 type;     /* the DT_* value of the entry, DT_UNKNOWN (0) when the host gives none */
+    cNString name;  /* the file name bytes, without the directory */
 };
 
 /**
@@ -207,6 +217,16 @@ public:
      * entries already returned.
      */
     static int64 getdents64(int64 fd, void* buf, uint64 len);
+
+    /**
+     * Lists the whole directory open on fd, '.' and '..' included, in one call.
+     * No state is kept between calls: the entries are read from the start of the
+     * directory and fd is left at its end. The list is complete and in the
+     * host's order even when files are removed from the directory after the
+     * call returns. The list gets the entries appended to it.
+     * @return 0 or -errno (-ENOTDIR for a file, -ENOSYS on Windows).
+     */
+    static int64 readDirectory(int64 fd, cList<cPosixDirEntry>& list);
 
     /**
      * statfs(2) through the raw system call, so buf receives the kernel's

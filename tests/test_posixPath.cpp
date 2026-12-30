@@ -50,6 +50,7 @@
 #include <stdio.h>
 #include <errno.h>
 #include <string.h>
+#include <stdlib.h>
 #include <time.h>
 #include <fcntl.h>
 #ifdef __linux__
@@ -389,6 +390,73 @@ public:
 #endif
     }
 
+    // readDirectory: the complete listing in one call, and the removal of every file after it.
+    void test_readDirectory()
+    {
+#if POSIX_PATH_TEST_UNIX
+        const int files = 500;
+        TESTS_ASSERT(cPosixPath::mkdirAt(POSIX_PATH_TEST_CWD, "pp_rd", 0755) == 0);
+        char name[32];
+        for (int i = 0; i < files; i++)
+        {
+            snprintf(name, sizeof(name), "pp_rd/f%03d", i);
+            const int fd = open(name, O_CREAT | O_WRONLY, 0644);
+            TESTS_ASSERT(fd >= 0);
+            TESTS_ASSERT(close(fd) == 0);
+        }
+        const int dirfd = open("pp_rd", O_RDONLY | O_DIRECTORY);
+        TESTS_ASSERT(dirfd >= 0);
+        cList<cPosixDirEntry> list;
+        TESTS_ASSERT(cPosixPath::readDirectory(dirfd, list) == 0);
+        // '.', '..' and each created name, once each
+        uint count = 0;
+        bool seen[500] = { false };
+        bool hasDot = false, hasDotDot = false;
+        for (cList<cPosixDirEntry>::iterator it = list.begin(); it != list.end(); ++it)
+        {
+            count++;
+            const char* entry = (*it).name.getBuffer();
+            if (strcmp(entry, ".") == 0)
+                hasDot = true;
+            else if (strcmp(entry, "..") == 0)
+                hasDotDot = true;
+            else
+            {
+                int index = -1;
+                TESTS_ASSERT(sscanf(entry, "f%d", &index) == 1 && index >= 0 && index < files);
+                TESTS_ASSERT(!seen[index]);
+                seen[index] = true;
+            }
+        }
+        TESTS_ASSERT(count == (uint)files + 2);
+        TESTS_ASSERT(hasDot && hasDotDot);
+        // the files go while the listing is walked: every name was in it, and the directory is then empty
+        for (cList<cPosixDirEntry>::iterator it = list.begin(); it != list.end(); ++it)
+        {
+            const char* entry = (*it).name.getBuffer();
+            if (entry[0] == 'f')
+                TESTS_ASSERT(cPosixPath::unlinkAt(dirfd, entry, 0) == 0);
+        }
+        TESTS_ASSERT(close(dirfd) == 0);
+        TESTS_ASSERT(cPosixPath::unlinkAt(POSIX_PATH_TEST_CWD, "pp_rd", POSIX_PATH_TEST_REMOVEDIR) == 0);
+
+        // a regular file is -ENOTDIR and its list stays empty
+        const int filefd = open("pp_rd_file", O_CREAT | O_WRONLY, 0644);
+        TESTS_ASSERT(filefd >= 0);
+        TESTS_ASSERT(close(filefd) == 0);
+        const int plainfd = open("pp_rd_file", O_RDONLY);
+        TESTS_ASSERT(plainfd >= 0);
+        cList<cPosixDirEntry> none;
+        TESTS_ASSERT(cPosixPath::readDirectory(plainfd, none) == -ENOTDIR);
+        TESTS_ASSERT(none.isEmpty());
+        TESTS_ASSERT(close(plainfd) == 0);
+        TESTS_ASSERT(cPosixPath::unlinkAt(POSIX_PATH_TEST_CWD, "pp_rd_file", 0) == 0);
+#else
+        cList<cPosixDirEntry> list;
+        TESTS_EXCEPTION(cPosixPath::readDirectory(0, list));
+#endif
+    }
+
     void test_cwdAndUmask()
     {
 #if POSIX_PATH_TEST_UNIX
@@ -564,6 +632,7 @@ public:
         test_fileSizeAndStatx();
         test_renameAndLinks();
         test_directoryListing();
+        test_readDirectory();
         test_cwdAndUmask();
         test_statfs();
         test_fchownAt();

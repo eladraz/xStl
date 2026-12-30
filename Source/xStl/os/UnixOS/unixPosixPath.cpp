@@ -597,6 +597,79 @@ int64 cPosixPath::getdents64(int64 fd, void* buf, uint64 len)
 #endif
 }
 
+// readDirectory: the whole listing in one call, from the first entry. Linux reads the getdents64 records; Darwin
+// reads readdir(3) from a duplicate, which shares the file offset of fd. On an error the list keeps what was read.
+int64 cPosixPath::readDirectory(int64 fd, cList<cPosixDirEntry>& list)
+{
+#if defined(__linux__)
+    if (lseek((int)fd, 0, SEEK_SET) < 0)
+    {
+        return -(int64)errno;
+    }
+    uint8 buf[32768];
+    for (;;)
+    {
+        const int64 got = getdents64(fd, buf, sizeof(buf));
+        if (got <= 0)
+        {
+            return got;
+        }
+        // struct linux_dirent64: u64 d_ino, i64 d_off, u16 d_reclen, u8 d_type, then the name
+        uint64 off = 0;
+        while (off < (uint64)got)
+        {
+            uint64 ino = 0;
+            uint16 reclen = 0;
+            memcpy(&ino, buf + off, sizeof(ino));
+            memcpy(&reclen, buf + off + 16, sizeof(reclen));
+            if (reclen < 20 || off + reclen > (uint64)got || buf[off + reclen - 1] != 0)
+            {
+                return -(int64)EIO;
+            }
+            cPosixDirEntry entry;
+            entry.ino = ino;
+            entry.type = buf[off + 18];
+            entry.name = cNString(reinterpret_cast<const char*>(buf + off + 19));
+            list.append(entry);
+            off += reclen;
+        }
+    }
+#elif defined(__APPLE__)
+    const int dupFd = dup((int)fd);
+    if (dupFd < 0)
+    {
+        return -(int64)errno;
+    }
+    DIR* dir = fdopendir(dupFd);
+    if (dir == NULL)
+    {
+        const int error = errno;
+        close(dupFd);
+        return -(int64)error;
+    }
+    rewinddir(dir);
+    for (;;)
+    {
+        errno = 0;
+        const struct dirent* entry = readdir(dir);
+        if (entry == NULL)
+        {
+            const int error = errno;
+            closedir(dir);
+            return -(int64)error;
+        }
+        cPosixDirEntry item;
+        item.ino = (uint64)entry->d_ino;
+        item.type = entry->d_type;
+        item.name = cNString(entry->d_name);
+        list.append(item);
+    }
+#else
+    (void)fd; (void)list;
+    return -(int64)ENOSYS;
+#endif
+}
+
 int64 cPosixPath::statfs(const char* path, void* buf)
 {
     // The raw call: the kernel's struct statfs is the Linux layout (120 bytes)
