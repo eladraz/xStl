@@ -183,6 +183,15 @@ cString::cString(const char ch,
 }
 #endif
 
+// Copy the characters and the terminator of 'source', whose string length is
+// 'length'. Room which a writer reserved past the terminator is not copied.
+static cSArray<character>* copyCharacters(const cSArray<character>& source,
+                                          uint length)
+{
+    return new cSArray<character>(source.getBuffer(), length + 1,
+                                  source.getPageSize());
+}
+
 template<class Number>
 static cSArray<character>* formatNumber(Number value, bool negative, uint base,
                                       uint optMem, uint& length)
@@ -265,7 +274,7 @@ cString::cString(const cString& other) :
 {
     // Copy the string
     if (other.m_buffer != NULL)
-        m_buffer = new cSArray<character>(*(other.m_buffer));
+        m_buffer = copyCharacters(*other.m_buffer, other.m_stringLength);
     // Copy the string length
     m_stringLength = other.m_stringLength;
 }
@@ -324,24 +333,9 @@ cString cString::part(uint index1, uint index2) const
 
 cString cString::left(int size) const
 {
-    cString ret;
+    if (size <= 0) return cString();
 
-    /* Take care of the edge case */
-    if (size > (int)length())
-    {
-        size = (int)length();
-    }
-    if (size <= 0)
-    {
-        return ret;
-    }
-
-    /* Copy the array */
-    ret.m_buffer = new cSArray<character>(m_buffer->getBuffer(), size + 1, m_buffer->getPageSize());
-    (*ret.m_buffer)[size] = 0;
-    ret.rearrangeStringVector();
-
-    return ret;
+    return part(0, size);
 }
 
 cString cString::right(int size) const
@@ -374,15 +368,17 @@ void cString::concat(const cString& other)
         return;
     }
     if (m_buffer == NULL) createEmptyString(DefaultStringPage);
-    // Delete all unnecessary output, including NULL terminating character.
-    m_buffer->changeSize(length());
+    const uint added = other.m_stringLength;
+    if (added > MAX_UINT - 1 - m_stringLength)
+        XSTL_THROW(cException, EXCEPTION_OUT_OF_MEM);
 
-    // Expand the string buffer to the right size
-    // Copy the information.
-    (*m_buffer) += *(other.m_buffer);
-
-    // Delete the other size temporary information.
-    rearrangeStringVector();
+    // Both lengths are known: size the buffer once and overwrite the old
+    // terminator with the characters and the terminator of 'other'.
+    m_buffer->changeSize(m_stringLength + added + 1);
+    cOS::memcpy(m_buffer->getBuffer() + m_stringLength,
+                other.m_buffer->getBuffer(),
+                (added + 1) * sizeof(character));
+    m_stringLength += added;
 }
 
 cString::CompareType cString::compare(const character* other) const
@@ -741,11 +737,10 @@ cString & cString::operator = (const cString& other)
     {
         // Copy first so an allocation failure leaves this object intact.
         cSArray<character>* next = other.m_buffer == NULL ? NULL :
-                                   new cSArray<character>(*other.m_buffer);
+            copyCharacters(*other.m_buffer, other.m_stringLength);
         delete m_buffer;
         m_buffer = next;
         m_stringLength = other.m_stringLength;
-        rearrangeStringVector();
     }
     return *this;
 }
@@ -794,10 +789,11 @@ cString & cString::operator += (const character ch)
     }
 
     if (m_buffer == NULL) createEmptyString(DefaultStringPage);
-    // Fast insert character
-    m_buffer->changeSize(m_buffer->getSize() + 1, true);
-    (*m_buffer)[m_buffer->getSize() - 1] = cChar::getNullCharacter();
-    (*m_buffer)[m_buffer->getSize() - 2] = ch;
+    // Fast insert character. Place it at the string's end, not at the end of a
+    // buffer which may have reserved room.
+    m_buffer->changeSize(m_stringLength + 2, true);
+    (*m_buffer)[m_stringLength + 1] = cChar::getNullCharacter();
+    (*m_buffer)[m_stringLength] = ch;
 
     // Change string length...
     m_stringLength++;

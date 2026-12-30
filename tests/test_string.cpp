@@ -282,6 +282,50 @@ public:
         #endif
     }
 
+    /** @brief Copies take the characters, not the room which a writer reserved. */
+    void test_reserved_buffers()
+    {
+        cString reserved(XSTL_STRING("abc"), 17);
+        reserved.getBuffer(200);
+        TESTS_ASSERT(reserved.m_buffer->getSize() == 200);
+
+        const cString copy(reserved);
+        cString assigned(XSTL_STRING("a longer previous value"));
+        assigned = reserved;
+        TESTS_ASSERT_EQUAL(copy.m_buffer->getSize(), 4);
+        TESTS_ASSERT_EQUAL(assigned.m_buffer->getSize(), 4);
+        TESTS_ASSERT_EQUAL(assigned.m_buffer->getPageSize(), 17);
+        TESTS_ASSERT_EQUAL(assigned.length(), 3);
+        TESTS_ASSERT_EQUAL(assigned, "abc");
+        TESTS_ASSERT_EQUAL(assigned[3], 0);
+
+        const cString& alias = assigned;
+        assigned = alias;
+        TESTS_ASSERT_EQUAL(assigned, "abc");
+        TESTS_ASSERT_EQUAL(assigned.length(), 3);
+
+        cString joined(XSTL_STRING("x"));
+        joined.concat(reserved);
+        TESTS_ASSERT_EQUAL(joined, "xabc");
+        TESTS_ASSERT_EQUAL(joined.length(), 4);
+        TESTS_ASSERT_EQUAL(joined.getBuffer()[4], 0);
+
+        reserved += XSTL_CHAR('d');
+        TESTS_ASSERT_EQUAL(reserved, "abcd");
+        TESTS_ASSERT_EQUAL(reserved.length(), 4);
+        reserved.getBuffer(100);
+        reserved += reserved;
+        TESTS_ASSERT_EQUAL(reserved, "abcdabcd");
+        TESTS_ASSERT_EQUAL(reserved.length(), 8);
+        TESTS_ASSERT_EQUAL(reserved.left(2), "ab");
+        TESTS_ASSERT_EQUAL(reserved.left(100), reserved);
+        TESTS_ASSERT_EQUAL(reserved.left(-1), "");
+
+        assigned = cString();
+        TESTS_ASSERT(assigned.m_buffer == NULL);
+        TESTS_ASSERT_EQUAL(assigned.length(), 0);
+    }
+
     void test_string_buffers()
     {
         const cString input("cat");
@@ -480,6 +524,7 @@ public:
         test_split();
         test_empty_storage();
         test_self_append();
+        test_reserved_buffers();
         test_string_buffers();
         test_left();
         test_trim();
