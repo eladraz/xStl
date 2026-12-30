@@ -128,6 +128,8 @@ list(APPEND XSTL_LIB_FILES
 	Source/xStl/stream/filterStream.cpp
 	Source/xStl/stream/marginStringerStream.cpp
 	Source/xStl/stream/memoryStream.cpp
+	Source/xStl/stream/huffman.cpp
+	Source/xStl/stream/inflate.cpp
 	Source/xStl/stream/rle.cpp
 	Source/xStl/stream/socketAddr.cpp
 	Source/xStl/stream/socketStream.cpp
@@ -274,6 +276,19 @@ if(XSTL_TLS)
             target_compile_definitions(${lib} PUBLIC XSTL_TLS=1)
         endif()
     endforeach()
+endif()
+
+option(XSTL_COMPRESSION_TESTS "Build the stream compression tests" OFF)
+if(XSTL_COMPRESSION_TESTS)
+    enable_testing()
+    add_executable(compressionTests tests/test_inflate.cpp)
+    target_link_libraries(compressionTests xStlcm_static ${CMAKE_DL_LIBS})
+    add_test(NAME compression COMMAND compressionTests)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME compressionInterop COMMAND ${Python3_EXECUTABLE}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/inflateFixture.py $<TARGET_FILE:compressionTests>)
+    endif()
 endif()
 
 option(XSTL_TLS_TESTS "Build isolated HTTP and TLS integration tests" OFF)

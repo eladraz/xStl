@@ -44,8 +44,9 @@ jobs:
 
       - name: Build library
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DXSTL_COMPRESSION_TESTS=ON
           cmake --build build -j 4
+          ctest --test-dir build -R compression --output-on-failure --no-tests=error
 
       - name: Build tests
         run: |

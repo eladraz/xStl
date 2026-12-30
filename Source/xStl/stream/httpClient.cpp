@@ -37,6 +37,7 @@
 
 #include "xStl/xStlPrecompiled.h"
 #include "xStl/stream/httpClient.h"
+#include "xStl/stream/inflate.h"
 #include "xStl/stream/tlsStream.h"
 #include "xStl/os/os.h"
 #include "xStl/data/utf16.h"
@@ -59,10 +60,131 @@ namespace
         case Net::INVALID_REQUEST: return "Invalid HTTP request";
         case Net::INVALID_RESPONSE: return "Invalid HTTP response";
         case Net::TOO_LARGE: return "Response exceeds size limit";
-        case Net::ENCODING: return "Unsupported HTTP encoding";
+        case Net::ENCODING: return "Unsupported or invalid HTTP encoding";
         default: return "Network I/O failed";
         }
     }
+
+    /**
+     * @brief Unwrap one HTTP content coding after HTTP message framing.
+     *
+     * Each gzip member has independent history and checksums. The zlib
+     * wrapper describes one stream and its maximum back-reference distance.
+     * Both the wire representation and the combined output share the same
+     * byte limit. The caller discards partial results on any failure.
+     */
+    class ContentDecoder
+    {
+    public:
+        ContentDecoder(const cBuffer& input, uint32 limit, Net& operation)
+            : m_data(input.getBuffer()), m_size(input.getSize()), m_pos(0),
+              m_limit(limit), m_operation(operation) {}
+
+        void decode(cBuffer& output, bool gzip)
+        {
+            XSTL_TRY
+            {
+                if (gzip)
+                {
+                    do
+                    {
+                        m_operation.remaining();
+                        member(output);
+                    } while (m_pos < m_size);
+                }
+                else
+                    zlib(output);
+            }
+            XSTL_CATCH(cException& ex)
+            {
+                if (ex.getID() == EXCEPTION_FORMAT_ERROR) XSTL_THROW(cException, Net::ENCODING);
+                if (ex.getID() == EXCEPTION_OUT_OF_RANGE) XSTL_THROW(cException, Net::TOO_LARGE);
+                XSTL_RETHROW;
+            }
+        }
+
+    private:
+        static void check(void* context)
+        {
+            static_cast<Net*>(context)->remaining();
+        }
+
+        // Consume a bounded span before using any field in it.
+        const uint8* take(uint32 count)
+        {
+            if (count > m_size - m_pos) XSTL_THROW(cException, Net::ENCODING);
+            const uint8* bytes = m_data + m_pos;
+            m_pos += count;
+            return bytes;
+        }
+
+        uint32 littleEndian(uint count)
+        {
+            const uint8* bytes = take(count);
+            uint32 value = 0;
+            for (uint i = 0; i < count; ++i)
+                value |= uint32(bytes[i]) << (8 * i);
+            return value;
+        }
+
+        void skipString()
+        {
+            while (*take(1))
+                if (!(m_pos & 4095)) m_operation.remaining();
+        }
+
+        void member(cBuffer& output)
+        {
+            const uint32 headerStart = m_pos;
+            const uint8* header = take(10);
+            const uint8 flags = header[3];
+            if (header[0] != 0x1f || header[1] != 0x8b || header[2] != 8 || (flags & 0xe0))
+                XSTL_THROW(cException, Net::ENCODING);
+            if (flags & 4) take(littleEndian(2)); // FEXTRA
+            if (flags & 8) skipString();          // FNAME
+            if (flags & 16) skipString();         // FCOMMENT
+            if (flags & 2)                         // FHCRC
+            {
+                uint32 crc = cInflate::crc32(header, m_pos - headerStart, check, &m_operation);
+                if (littleEndian(2) != (crc & 0xffff)) XSTL_THROW(cException, Net::ENCODING);
+            }
+            const uint32 start = output.getSize();
+            m_pos += cInflate::decode(output, m_data + m_pos, m_size - m_pos,
+                                      m_limit, check, &m_operation);
+            const uint32 length = output.getSize() - start;
+            const uint32 crc = length ? cInflate::crc32(output.getBuffer() + start, length,
+                                                         check, &m_operation) : 0;
+            if (littleEndian(4) != crc || littleEndian(4) != length)
+                XSTL_THROW(cException, Net::ENCODING);
+        }
+
+        void zlib(cBuffer& output)
+        {
+            const uint8* header = take(2);
+            const uint32 info = header[0] >> 4;
+            if ((header[0] & 15) != 8 || info > 7 || (header[1] & 32) ||
+                ((header[0] << 8) + header[1]) % 31)
+                XSTL_THROW(cException, Net::ENCODING);
+            m_pos += cInflate::decode(output, m_data + m_pos, m_size - m_pos,
+                                      m_limit, check, &m_operation, 1U << (info + 8));
+            const uint8* trailer = take(4);
+            if (m_pos != m_size) XSTL_THROW(cException, Net::ENCODING);
+            uint32 low = 1, high = 0;
+            for (uint32 i = 0; i < output.getSize(); ++i)
+            {
+                if (!(i & 4095)) m_operation.remaining();
+                low = (low + output[i]) % 65521;
+                high = (high + low) % 65521;
+            }
+            const uint32 expected = (uint32(trailer[0]) << 24) | (uint32(trailer[1]) << 16) |
+                                    (uint32(trailer[2]) << 8) | trailer[3];
+            if (expected != ((high << 16) | low)) XSTL_THROW(cException, Net::ENCODING);
+        }
+
+        const uint8* m_data;
+        uint32 m_size, m_pos, m_limit;
+        Net& m_operation;
+    };
 
     // Validate the authority and origin-form target before constructing
     // the request line. IPv6 literals need brackets only in the Host field.
@@ -104,7 +226,7 @@ namespace
             result += cString("\r\nContent-Type: application/x-www-form-urlencoded");
             result += cString("\r\nContent-Length: ") + cString(uint32(body->length()));
         }
-        result += cString("\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n");
+        result += cString("\r\nAccept-Encoding: gzip, deflate\r\nConnection: close\r\n\r\n");
         if (body) result += *body;
         return result;
     }
@@ -173,8 +295,8 @@ namespace
     class Reader
     {
     public:
-        Reader(Stream& stream, uint32 limit)
-            : m_stream(stream), m_limit(limit), m_start(0), m_end(0), m_metadata(0) {}
+        Reader(Stream& stream, uint32 limit, Net& operation)
+            : m_stream(stream), m_operation(operation), m_limit(limit), m_start(0), m_end(0), m_metadata(0) {}
 
         void exchange(const cString& message, cHttpResponse& out)
         {
@@ -186,9 +308,10 @@ namespace
                 if (!count) XSTL_THROW(cException, Net::IO_ERROR);
                 sent += count;
             }
-                        // Consume informational responses before accepting final
-                        // headers. A response must have at most one framing method.
-            bool chunked = false, sized = false;
+            // Consume informational responses before accepting final
+            // headers. A response must have at most one framing method.
+            bool chunked = false, sized = false, encoded = false;
+            cString coding;
             uint32 size = 0;
             for (;;)
             {
@@ -226,16 +349,25 @@ namespace
                         if (value.makeLower() != cString("chunked")) XSTL_THROW(cException, Net::ENCODING);
                         chunked = true;
                     }
-                    else if (key == cString("content-encoding") && value.makeLower() != cString("identity"))
-                        XSTL_THROW(cException, Net::ENCODING);
+                    else if (key == cString("content-encoding"))
+                    {
+                        if (encoded) XSTL_THROW(cException, Net::ENCODING);
+                        encoded = true;
+                        coding = value.makeLower();
+                        if (coding != "identity" && coding != "gzip" && coding != "deflate")
+                            XSTL_THROW(cException, Net::ENCODING);
+                    }
                     else if (key == cString("location")) out.location = value;
                     else if (key == cString("content-type")) out.contentType = value;
                 }
                 if (out.status >= 200) break;
             }
             if (out.status == 204 || out.status == 205 || out.status == 304) return;
-                        // A zero chunk ends the data. Consume the trailer section
-                        // through its empty line without adding it to response headers.
+            // A zero chunk ends the data. Consume the trailer section
+            // through its empty line without adding it to response headers.
+            cBuffer wire;
+            const bool compressed = encoded && coding != "identity";
+            cBuffer& body = compressed ? wire : out.body;
             if (chunked)
             {
                 for (;;)
@@ -243,13 +375,15 @@ namespace
                     cString chunk = line();
                     size = number(chunk.left(chunk.find(cString(";"))), 16);
                     if (!size) break;
-                    copy(out.body, size);
+                    copy(body, size);
                     if (line().length()) XSTL_THROW(cException, Net::INVALID_RESPONSE);
                 }
                 while (line().length()) {}
             }
-            else if (sized) copy(out.body, size);
-            else while (fill()) copy(out.body, m_end - m_start);
+            else if (sized) copy(body, size);
+            else while (fill()) copy(body, m_end - m_start);
+            if (compressed)
+                ContentDecoder(wire, m_limit, m_operation).decode(out.body, coding == "gzip");
         }
 
     private:
@@ -297,6 +431,7 @@ namespace
         }
 
         Stream& m_stream;
+        Net& m_operation;
         uint32 m_limit, m_start, m_end, m_metadata;
         uint8 m_buffer[16384];
     };
@@ -346,20 +481,20 @@ void cHttpClient::exchange(bool secure, const cString& host, uint16 port, const 
             XSTL_TRY { tls.handshake(host, m_store, true); }
             XSTL_CATCH_ALL { verdict = tls.certificateVerdict(); XSTL_RETHROW; }
             verdict = tls.certificateVerdict();
-            Reader<basicIO>(tls, maxBytes).exchange(message, response);
+            Reader<basicIO>(tls, maxBytes, m_operation).exchange(message, response);
         }
         else
         {
             Plain plain(*socket, m_operation);
-            Reader<Plain>(plain, maxBytes).exchange(message, response);
+            Reader<Plain>(plain, maxBytes, m_operation).exchange(message, response);
         }
         m_operation.remaining();
         response.certificateVerdict = verdict;
     }
     XSTL_CATCH(cException& ex)
     {
-                // Drop partial data on failure, retaining a completed trust
-                // decision even if a later read or framing check failed.
+        // Drop partial data on failure, retaining a completed trust
+        // decision even if a later read or framing check failed.
         response = cHttpResponse();
         response.certificateVerdict = verdict;
         uint32 code = ex.getID();

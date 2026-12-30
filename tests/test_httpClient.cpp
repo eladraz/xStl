@@ -216,8 +216,9 @@ int main(int argc, char** argv)
     bool interrupt = target == cString("/interrupt");
     if (interrupt)
         thread.execute(cancelLater, &client);
+    const uint32 limit = target == "/small-limit" || target == "/small-exact" ? 100 : 4194304;
     client.get(argv[4][0] == '1', cString(argv[1]), port, target, result,
-               target == cString("/timeout") ? 80 : 8000, 4194304);
+               target == cString("/timeout") ? 80 : 8000, limit);
     if (interrupt)
         thread.wait();
     cString actual = cString(uint32(result.code)) + cString(" ") + cString(result.status) +
@@ -243,6 +244,16 @@ int main(int argc, char** argv)
     if (result.code == cNetworkOperation::CERTIFICATE && result.status != 0)
         return 16;
 
+    if (target == "/dynamic")
+        for (uint i = 0; i < result.body.getSize(); ++i)
+            if (result.body[i] != uint8(i))
+                return 39;
+    if (target == "/exact" || target == "/small-exact")
+        for (uint i = 0; i < result.body.getSize(); ++i)
+            if (result.body[i] != 'x')
+                return 40;
+    if (result.code != cNetworkOperation::SUCCESS && result.headers.length())
+        return 41;
     if (result.body.getSize() == 5)
         for (uint i = 0; i < 5; ++i)
             if (result.body[i] != "hello"[i])

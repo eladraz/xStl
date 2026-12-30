@@ -1,4 +1,5 @@
 """Run xStl transport checks against ephemeral loopback HTTP and TLS servers."""
+import gzip
 import pathlib
 import socketserver
 import ssl
@@ -7,15 +8,57 @@ import sys
 import tempfile
 import threading
 import time
+import zlib
 
 CLIENT = sys.argv[1]
+def encoded(coding, data):
+    return (b"Content-Encoding: " + coding + b"\r\nContent-Length: " +
+            str(len(data)).encode() + b"\r\n\r\n" + data)
+
+
+def chunked(data):
+    return (b"Content-Encoding: GZip\r\nTransfer-Encoding: chunked\r\n\r\n" +
+            b"".join(b"1\r\n" + bytes([byte]) + b"\r\n" for byte in data) +
+            b"0\r\nX-Test: yes\r\n\r\n")
+
+
+HELLO = gzip.compress(b"hello", mtime=0)
+DEFLATE = zlib.compress(b"hello")
+OPTIONAL = HELLO[:3] + b"\x1e" + HELLO[4:10] + b"\x02\x00abname\x00comment\x00"
+OPTIONAL += (zlib.crc32(OPTIONAL) & 0xffff).to_bytes(2, "little") + HELLO[10:]
+REPEATED = bytes(range(256)) * 256
 RESPONSES = {
     "/": b"Content-Length: 5\r\n\r\nhello",
     "/chunk": b"Transfer-Encoding: chunked\r\n\r\n2\r\nhe\r\n3;x=y\r\nllo\r\n0\r\nX-Test: yes\r\n\r\n",
     "/conflict": b"Transfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n",
     "/large": b"Content-Length: 4194305\r\n\r\n",
     "/short": b"Content-Length: 6\r\n\r\nhello",
-    "/gzip": b"Content-Encoding: gzip\r\n\r\n",
+    "/gzip": encoded(b"gzip", HELLO),
+    "/deflate": encoded(b"deflate", DEFLATE),
+    "/stored": encoded(b"deflate", zlib.compress(b"hello", 0)),
+    "/chunk-gzip": chunked(OPTIONAL),
+    "/close-gzip": b"Content-Encoding: gzip\r\n\r\n" + HELLO,
+    "/members": encoded(b"gzip", gzip.compress(b"he") + gzip.compress(b"llo")),
+    "/small-limit": encoded(b"gzip", gzip.compress(b"x" * 50) + gzip.compress(b"x" * 51)),
+    "/small-exact": encoded(b"gzip", gzip.compress(b"x" * 50) + gzip.compress(b"x" * 50)),
+    "/empty-gzip": encoded(b"gzip", gzip.compress(b"")),
+    "/dynamic": encoded(b"deflate", zlib.compress(REPEATED)),
+    "/exact": encoded(b"gzip", gzip.compress(b"x" * 4194304)),
+    "/bomb": encoded(b"gzip", gzip.compress(b"x" * 4194305)),
+    "/wire-limit": b"Content-Encoding: gzip\r\nContent-Length: 4194305\r\n\r\n",
+    "/invalid-gzip": encoded(b"gzip", b""),
+    "/truncated-gzip": encoded(b"gzip", HELLO[:-1]),
+    "/bad-flags": encoded(b"gzip", HELLO[:3] + b"\x80" + HELLO[4:]),
+    "/bad-header-crc": encoded(b"gzip", OPTIONAL[:12] + b"xy" + OPTIONAL[14:]),
+    "/bad-crc": encoded(b"gzip", HELLO[:-8] + b"\x00" * 4 + HELLO[-4:]),
+    "/bad-size": encoded(b"gzip", HELLO[:-4] + b"\x04\x00\x00\x00"),
+    "/bad-adler": encoded(b"deflate", DEFLATE[:-1] + b"\x00"),
+    "/bad-zlib": encoded(b"deflate", b"\x78\x00" + DEFLATE[2:]),
+    "/bad-block": encoded(b"deflate", DEFLATE[:2] + b"\x07" + DEFLATE[3:]),
+    "/trailing": encoded(b"deflate", DEFLATE + b"x"),
+    "/stacked": encoded(b"gzip, deflate", HELLO),
+    "/duplicate": b"Content-Encoding: gzip\r\n" + encoded(b"gzip", HELLO),
+    "/br": encoded(b"br", HELLO),
     "/close": b"\r\nhello",
 }
 
@@ -34,6 +77,9 @@ class Handler(socketserver.StreamRequestHandler):
                 break
             name, value = line.split(b":", 1)
             headers[name.strip().lower()] = value.strip()
+        if headers.get(b"accept-encoding") != b"gzip, deflate":
+            self.wfile.write(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
+            return
         if path in ("/submit?keep=1", "/empty-form", "/after-post"):
             if path == "/after-post":
                 ok = (request.startswith(b"GET ") and b"content-length" not in headers and
@@ -115,7 +161,21 @@ def run(cert=None):
             check("/conflict", "4008 0 0", verdict="trusted" if cert else "not-checked")
             check("/large", "4009 0 0")
             check("/short", "4006 0 0")
-            check("/gzip", "4010 0 0")
+            for path in ("/gzip", "/deflate", "/stored", "/chunk-gzip", "/members"):
+                check(path, "0 200 5")
+            check("/small-limit", "4009 0 0")
+            check("/small-exact", "0 200 100")
+            check("/empty-gzip", "0 200 0")
+            check("/dynamic", "0 200 65536")
+            check("/exact", "0 200 4194304")
+            check("/bomb", "4009 0 0")
+            check("/wire-limit", "4009 0 0")
+            for path in ("/invalid-gzip", "/truncated-gzip", "/bad-flags", "/bad-header-crc",
+                         "/bad-crc", "/bad-size", "/bad-adler", "/bad-zlib", "/bad-block",
+                         "/trailing", "/stacked", "/duplicate", "/br"):
+                check(path, "4010 0 0", verdict="trusted" if cert else "not-checked")
+            if not cert:
+                check("/close-gzip", "0 200 5")
             check("/cancel", "4000 0 0")
             check("/interrupt", "4000 0 0")
             check("/timeout", "4001 0 0")

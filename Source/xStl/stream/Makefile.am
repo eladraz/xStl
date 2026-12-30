@@ -9,7 +9,7 @@ endif
 lib_LTLIBRARIES = libxstl_stream.la
 
 libxstl_stream_la_SOURCES = basicIO.cpp cacheStream.cpp filterStream.cpp lzw.cpp marginStringerStream.cpp memoryStream.cpp  \
-                     rle.cpp socketAddr.cpp socketStream.cpp traceStream.cpp bitStream.cpp fileStream.cpp \
+                     huffman.cpp inflate.cpp rle.cpp socketAddr.cpp socketStream.cpp traceStream.cpp bitStream.cpp fileStream.cpp \
                      ioStream.cpp memoryAccesserStream.cpp socketException.cpp stringerStream.cpp \
                      endianFilterStream.cpp
 

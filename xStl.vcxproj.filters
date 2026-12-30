@@ -324,6 +324,12 @@
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\stream\pipeStream.cpp">
       <Filter>Source Files\stream</Filter>
     </ClCompile>
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\stream\huffman.cpp">
+      <Filter>Source Files\stream</Filter>
+    </ClCompile>
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\stream\inflate.cpp">
+      <Filter>Source Files\stream</Filter>
+    </ClCompile>
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\stream\rle.cpp">
       <Filter>Source Files\stream</Filter>
     </ClCompile>
@@ -740,6 +746,12 @@
       <Filter>Header Files\stream.h</Filter>
     </ClInclude>
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\stream\pipeStream.h">
+      <Filter>Header Files\stream.h</Filter>
+    </ClInclude>
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\stream\huffman.h">
+      <Filter>Header Files\stream.h</Filter>
+    </ClInclude>
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\stream\inflate.h">
       <Filter>Header Files\stream.h</Filter>
     </ClInclude>
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\stream\rle.h">

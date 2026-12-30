@@ -402,6 +402,8 @@
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Kernel Debug|Win32'">true</ExcludedFromBuild>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Kernel Release|Win32'">true</ExcludedFromBuild>
     </ClCompile>
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\stream\huffman.cpp" />
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\stream\inflate.cpp" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\stream\rle.cpp" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\stream\serialStream.cpp">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Kernel Debug|Win32'">true</ExcludedFromBuild>
@@ -609,6 +611,8 @@
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\stream\memoryAccesserStream.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\stream\memoryStream.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\stream\pipeStream.h" />
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\stream\huffman.h" />
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\stream\inflate.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\stream\rle.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\stream\serialStream.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\stream\socketAddr.h" />

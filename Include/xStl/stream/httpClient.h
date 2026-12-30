@@ -74,13 +74,17 @@ struct cHttpResponse
     cString error,       ///< Diagnostic text for a failed exchange.
             location,    ///< Trimmed Location field, without redirect processing.
             contentType, ///< Trimmed Content-Type field.
-            headers;     ///< Final response fields with CRLF line endings.
-    /// Response bytes with chunk framing removed, bounded by maxBytes.
+            headers;     ///< Original final response fields with CRLF line endings.
+    /// Response bytes after removing chunk framing and decoding the content.
     cBuffer body;
 };
 
 /**
  * @brief Issue HTTP/1.1 GET and form POST requests with a shared deadline per request.
+ *
+ * Requests advertise gzip and deflate. A response may use one content
+ * coding (identity, gzip or zlib-wrapped deflate). Invalid or unsupported
+ * codings yield ENCODING. Original headers describe the encoded body.
  *
  * The client retains request preferences across calls. Before following
  * a redirect, clear or replace headers that should stay with the previous
@@ -136,8 +140,8 @@ public:
      * @param response Overwritten with the response or an error code and
      *    diagnostic. Check response.code before using response.status.
      * @param timeoutMs Total time in milliseconds for resolution, connection,
-     *    optional TLS and transfer. Zero expires immediately.
-     * @param maxBytes Maximum response body size after removing chunk framing.
+     *    optional TLS, transfer and decoding. Zero expires immediately.
+     * @param maxBytes Maximum body size both before and after content decoding.
      *    The default is 4 MiB. Larger bodies yield TOO_LARGE.
      */
     void get(bool secure, const cString& host, uint16 port, const cString& target,
@@ -154,7 +158,7 @@ public:
      *    Up to 1 MiB of printable ASCII without spaces. Empty forms are valid.
      * @param response Overwritten with the response or a transport error.
      * @param timeoutMs Total time for the exchange, including the request body.
-     * @param maxBytes Maximum response body size after removing chunk framing.
+     * @param maxBytes Maximum body size both before and after content decoding.
      */
     void post(bool secure, const cString& host, uint16 port, const cString& target,
               const cString& body, cHttpResponse& response, uint32 timeoutMs = 15000,
