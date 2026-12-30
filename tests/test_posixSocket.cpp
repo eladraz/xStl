@@ -38,6 +38,8 @@
 #if defined(WIN32) || defined(_WIN32_WCE)
 #include <winsock2.h>
 #else
+#include <pthread.h>
+#include <signal.h>
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/socket.h>
@@ -49,6 +51,7 @@
 #include "xStl/os/os.h"
 #include "xStl/os/posixFile.h"
 #include "xStl/os/posixSocket.h"
+#include "xStl/os/thread.h"
 #include "tests.h"
 
 // The socket services are Unix services; the Windows build throws (unsupported), checked in test_unsupported.
@@ -94,6 +97,17 @@ public:
 private:
     char m_path[108];
 };
+
+// Set to stop the second thread of test_noSigPipeWithOtherThread
+volatile int g_idleStop = 0;
+
+// The second thread: it keeps SIGPIPE unblocked and waits
+void* idleRoutine(void*)
+{
+    while (!g_idleStop)
+        usleep(100);
+    return nullptr;
+}
 
 } // namespace
 
@@ -254,6 +268,69 @@ public:
 
     // Errors keep their host values: a bad fd is -EBADF, an unknown family is -EAFNOSUPPORT, a short
     // vector count is -EINVAL
+#if POSIX_SOCKET_TEST_UNIX
+    // A send with noSigPipe to a peer that has gone fails with EPIPE and raises no SIGPIPE (a signal here would end
+    // the test). The sends are made through both entry points.
+    void test_noSigPipe()
+    {
+        int pair[2] = { -1, -1 };
+        TESTS_ASSERT(cPosixSocket::socketPair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+        TESTS_ASSERT(cPosixFile::close(pair[1]) == 0);
+        TESTS_ASSERT(cPosixSocket::sendTo(pair[0], "x", 1, 0, nullptr, 0, true) == -EPIPE);
+        cPosixIoVec payload = { const_cast<char*>("x"), 1 };
+        cPosixMsg message;
+        memset(&message, 0, sizeof(message));
+        message.iov = &payload;
+        message.iovCount = 1;
+        TESTS_ASSERT(cPosixSocket::sendMsg(pair[0], &message, 0, true) == -EPIPE);
+        TESTS_ASSERT(cPosixFile::close(pair[0]) == 0);
+    }
+
+    // A SIGPIPE that was already pending before a noSigPipe send is not consumed by the send.
+    void test_noSigPipeKeepsPending()
+    {
+        sigset_t set;
+        sigemptyset(&set);
+        sigaddset(&set, SIGPIPE);
+        sigset_t old;
+        TESTS_ASSERT(pthread_sigmask(SIG_BLOCK, &set, &old) == 0);
+        TESTS_ASSERT(pthread_kill(pthread_self(), SIGPIPE) == 0);
+        int pair[2] = { -1, -1 };
+        TESTS_ASSERT(cPosixSocket::socketPair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+        TESTS_ASSERT(cPosixFile::close(pair[1]) == 0);
+        TESTS_ASSERT(cPosixSocket::sendTo(pair[0], "x", 1, 0, nullptr, 0, true) == -EPIPE);
+        sigset_t pending;
+        sigemptyset(&pending);
+        TESTS_ASSERT(sigpending(&pending) == 0);
+        TESTS_ASSERT(sigismember(&pending, SIGPIPE) == 1);
+        int signo = 0;
+        TESTS_ASSERT(sigwait(&set, &signo) == 0);
+        TESTS_ASSERT(signo == SIGPIPE);
+        TESTS_ASSERT(pthread_sigmask(SIG_SETMASK, &old, nullptr) == 0);
+        TESTS_ASSERT(cPosixFile::close(pair[0]) == 0);
+    }
+
+    // A second thread that does not block SIGPIPE runs while this thread sends to closed peers. A SIGPIPE that reached
+    // the process would end it (default action), so the test finishing is the check.
+    void test_noSigPipeWithOtherThread()
+    {
+        cThread other;
+        other.execute(idleRoutine, nullptr);
+        for (int i = 0; i < 200; i++)
+        {
+            int pair[2] = { -1, -1 };
+            TESTS_ASSERT(cPosixSocket::socketPair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+            TESTS_ASSERT(cPosixFile::close(pair[1]) == 0);
+            TESTS_ASSERT(cPosixSocket::sendTo(pair[0], "x", 1, 0, nullptr, 0, true) == -EPIPE);
+            TESTS_ASSERT(cPosixFile::close(pair[0]) == 0);
+        }
+        g_idleStop = 1;
+        other.wait();
+    }
+#endif
+
+    // Errors keep their host values: a bad fd is -EBADF, an unknown family is -EAFNOSUPPORT, a short
+    // vector count is -EINVAL
     void test_errors()
     {
         char byte = 0;
@@ -290,6 +367,9 @@ public:
         test_scmRights();
         test_errors();
         test_acceptErrors();
+        test_noSigPipe();
+        test_noSigPipeKeepsPending();
+        test_noSigPipeWithOtherThread();
 #else
         test_unsupported();
 #endif

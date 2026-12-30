@@ -112,9 +112,15 @@ public:
     /** @brief getpeername(2). 'length' is in and out. */
     static int64 getPeerName(int fd, void* address, uint32* length);
 
-    /** @brief sendto(2). 'address' may be null (then 'addressLength' is 0). */
+    /**
+     * @brief sendto(2). 'address' may be null (then 'addressLength' is 0).
+     *    With 'noSigPipe', a send to a peer that has gone fails with -EPIPE
+     *    and does not raise SIGPIPE (Linux MSG_NOSIGNAL; elsewhere the calling
+     *    thread blocks SIGPIPE for the call and consumes the one it queued).
+     */
     static int64 sendTo(int fd, const void* buffer, uint64 length, int flags,
-                        const void* address, uint32 addressLength);
+                        const void* address, uint32 addressLength,
+                        bool noSigPipe = false);
 
     /**
      * @brief recvfrom(2). 'address' may be null; 'addressLength' is in and
@@ -123,8 +129,12 @@ public:
     static int64 recvFrom(int fd, void* buffer, uint64 length, int flags,
                           void* address, uint32* addressLength);
 
-    /** @brief sendmsg(2) with the header 'message' (name, iov, control). */
-    static int64 sendMsg(int fd, const cPosixMsg* message, int flags);
+    /**
+     * @brief sendmsg(2) with the header 'message' (name, iov, control).
+     *    'noSigPipe' as in sendTo().
+     */
+    static int64 sendMsg(int fd, const cPosixMsg* message, int flags,
+                         bool noSigPipe = false);
 
     /**
      * @brief recvmsg(2). On return 'message' holds the received name length,

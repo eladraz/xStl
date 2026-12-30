@@ -82,7 +82,7 @@ int64 cPosixSocket::getPeerName(int fd, void* address, uint32* length)
 }
 
 int64 cPosixSocket::sendTo(int fd, const void* buffer, uint64 length, int flags, const void* address,
-                           uint32 addressLength)
+                           uint32 addressLength, bool noSigPipe)
 {
     POSIX_SOCKET_UNSUPPORTED();
 }
@@ -92,7 +92,7 @@ int64 cPosixSocket::recvFrom(int fd, void* buffer, uint64 length, int flags, voi
     POSIX_SOCKET_UNSUPPORTED();
 }
 
-int64 cPosixSocket::sendMsg(int fd, const cPosixMsg* message, int flags)
+int64 cPosixSocket::sendMsg(int fd, const cPosixMsg* message, int flags, bool noSigPipe)
 {
     POSIX_SOCKET_UNSUPPORTED();
 }

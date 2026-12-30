@@ -31,6 +31,8 @@
 
 // System headers come first: xStl/types.h defines the 'uint' macro.
 #include <errno.h>
+#include <pthread.h>
+#include <signal.h>
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
@@ -40,6 +42,7 @@
 #include <unistd.h>
 #endif
 #include "xStl/data/array.h"
+#include "xStl/os/mutex.h"
 #include "xStl/os/posixSocket.h"
 
 namespace {
@@ -49,6 +52,113 @@ int64 socketResult(long long result)
 {
     return (result < 0) ? -(int64)errno : (int64)result;
 }
+
+// A host that honours MSG_NOSIGNAL per call. Darwin SDKs define the flag, but older Darwin kernels do not accept it,
+// so Darwin always takes the disposition scope below.
+#if defined(MSG_NOSIGNAL) && !defined(__APPLE__)
+#define POSIX_SOCKET_SEND_NOSIGNAL (1)
+#endif
+
+// The host flags of a send: where the host has MSG_NOSIGNAL it is passed per call.
+int sendFlags(int flags, bool noSigPipe)
+{
+#if defined(POSIX_SOCKET_SEND_NOSIGNAL)
+    return noSigPipe ? (flags | MSG_NOSIGNAL) : flags;
+#else
+    (void)noSigPipe;
+    return flags;
+#endif
+}
+
+#if !defined(POSIX_SOCKET_SEND_NOSIGNAL)
+// The sends of a scope share one lock, so the disposition saved by one send is the one it restores.
+cMutex& noSigPipeLock()
+{
+    static cMutex lock;
+    return lock;
+}
+
+// A host without MSG_NOSIGNAL (Darwin) has no per-call flag, and SO_NOSIGPIPE is refused on some sockets (AF_UNIX
+// socketpairs fail with EINVAL). Blocking SIGPIPE in the sending thread is not enough: the kernel may deliver the
+// signal to another thread that does not block it, and that ends the process. A signal generated while SIGPIPE is
+// ignored is discarded, so the disposition is set to ignore for the duration of the send, under the lock. A SIGPIPE
+// that is already pending is left alone: setting ignore would discard it, so the disposition is not changed then.
+class cNoSigPipeScope
+{
+public:
+    explicit cNoSigPipeScope(bool active) : m_locked(false), m_swapped(false)
+    {
+        if (!active)
+            return;
+        noSigPipeLock().lock();
+        m_locked = true;
+        if (isPending())
+            return;
+        struct sigaction ignore;
+        memset(&ignore, 0, sizeof(ignore));
+        ignore.sa_handler = SIG_IGN;
+        sigemptyset(&ignore.sa_mask);
+        m_swapped = (sigaction(SIGPIPE, &ignore, &m_saved) == 0);
+    }
+
+    ~cNoSigPipeScope() { release(); }
+
+    // Ends the scope and returns 'result' (already -errno or the byte count). errno is kept.
+    int64 finish(int64 result)
+    {
+        const int savedErrno = errno;
+        release();
+        errno = savedErrno;
+        return result;
+    }
+
+private:
+    cNoSigPipeScope(const cNoSigPipeScope&);
+    cNoSigPipeScope& operator=(const cNoSigPipeScope&);
+
+    void release()
+    {
+        if (m_swapped)
+        {
+            sigaction(SIGPIPE, &m_saved, NULL);
+            m_swapped = false;
+        }
+        if (m_locked)
+        {
+            m_locked = false;
+            noSigPipeLock().unlock();
+        }
+    }
+
+    // SIGPIPE is pending for the thread or the process. It is blocked here only for the query.
+    static bool isPending()
+    {
+        sigset_t set;
+        sigemptyset(&set);
+        sigaddset(&set, SIGPIPE);
+        sigset_t old;
+        if (pthread_sigmask(SIG_BLOCK, &set, &old) != 0)
+            return true;
+        sigset_t pending;
+        sigemptyset(&pending);
+        const bool result = (sigpending(&pending) == 0) && (sigismember(&pending, SIGPIPE) == 1);
+        pthread_sigmask(SIG_SETMASK, &old, NULL);
+        return result;
+    }
+
+    bool m_locked;
+    bool m_swapped;
+    struct sigaction m_saved;
+};
+#else
+// The host flag does the job: the scope does nothing.
+class cNoSigPipeScope
+{
+public:
+    explicit cNoSigPipeScope(bool active) { (void)active; }
+    int64 finish(int64 result) { return result; }
+};
+#endif
 
 // Host iovecs for a cPosixMsg vector. False when the count is out of range.
 bool hostIovecs(const cPosixIoVec* iov, int count, cArray<struct iovec>& host)
@@ -213,11 +323,13 @@ int64 cPosixSocket::getPeerName(int fd, void* address, uint32* length)
 }
 
 int64 cPosixSocket::sendTo(int fd, const void* buffer, uint64 length, int flags, const void* address,
-                           uint32 addressLength)
+                           uint32 addressLength, bool noSigPipe)
 {
-    return socketResult(::sendto(fd, buffer, static_cast<size_t>(length), flags,
-                                 static_cast<const struct sockaddr*>(address),
-                                 static_cast<socklen_t>(addressLength)));
+    cNoSigPipeScope scope(noSigPipe);
+    return scope.finish(socketResult(::sendto(fd, buffer, static_cast<size_t>(length),
+                                              sendFlags(flags, noSigPipe),
+                                              static_cast<const struct sockaddr*>(address),
+                                              static_cast<socklen_t>(addressLength))));
 }
 
 int64 cPosixSocket::recvFrom(int fd, void* buffer, uint64 length, int flags, void* address, uint32* addressLength)
@@ -231,14 +343,15 @@ int64 cPosixSocket::recvFrom(int fd, void* buffer, uint64 length, int flags, voi
     return result;
 }
 
-int64 cPosixSocket::sendMsg(int fd, const cPosixMsg* message, int flags)
+int64 cPosixSocket::sendMsg(int fd, const cPosixMsg* message, int flags, bool noSigPipe)
 {
     cArray<struct iovec> vectors;
     if (!hostIovecs(message->iov, message->iovCount, vectors))
         return -(int64)EINVAL;
     struct msghdr host;
     toHostMsg(*message, vectors.isEmpty() ? nullptr : vectors.getBuffer(), host);
-    return socketResult(::sendmsg(fd, &host, flags));
+    cNoSigPipeScope scope(noSigPipe);
+    return scope.finish(socketResult(::sendmsg(fd, &host, sendFlags(flags, noSigPipe))));
 }
 
 int64 cPosixSocket::recvMsg(int fd, cPosixMsg* message, int flags)
