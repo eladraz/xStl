@@ -118,6 +118,100 @@ uint64 readPc(const void* context)
 #endif
 }
 
+// Register access from the context record is built for these CPUs and
+// systems. Elsewhere the public accessors return -ENOSYS.
+#if (defined(__linux__) || defined(__APPLE__)) && (defined(__x86_64__) || defined(__aarch64__))
+#define XSTL_FAULT_REGISTERS 1
+#endif
+
+#if defined(XSTL_FAULT_REGISTERS)
+
+// Reads general register n of the context, numbered as the DWARF mapping of
+// the CPU (x86-64: 0 to 16, rip last; arm64: 0 to 31, sp last). Returns false
+// for a number the CPU does not have.
+bool readRegister(const ucontext_t* uc, uint32 n, uint64* value)
+{
+#if defined(__linux__) && defined(__x86_64__)
+    // DWARF number to the REG_* index of gregs, from <sys/ucontext.h>.
+    static const int greg[] = { REG_RAX, REG_RDX, REG_RCX, REG_RBX, REG_RSI, REG_RDI,
+                                REG_RBP, REG_RSP, REG_R8, REG_R9, REG_R10, REG_R11,
+                                REG_R12, REG_R13, REG_R14, REG_R15, REG_RIP };
+    if (n >= sizeof(greg) / sizeof(greg[0]))
+    {
+        return false;
+    }
+    *value = (uint64)uc->uc_mcontext.gregs[greg[n]];
+    return true;
+#elif defined(__linux__) && defined(__aarch64__)
+    if (n < 31)
+    {
+        *value = (uint64)uc->uc_mcontext.regs[n];
+        return true;
+    }
+    if (n == 31)
+    {
+        *value = (uint64)uc->uc_mcontext.sp;
+        return true;
+    }
+    return false;
+#elif defined(__APPLE__) && defined(__x86_64__)
+#define XSTL_REG_CASE(number, field) \
+    case number: *value = (uint64)uc->uc_mcontext->__ss.field; return true;
+    switch (n)
+    {
+    XSTL_REG_CASE(0, __rax)
+    XSTL_REG_CASE(1, __rdx)
+    XSTL_REG_CASE(2, __rcx)
+    XSTL_REG_CASE(3, __rbx)
+    XSTL_REG_CASE(4, __rsi)
+    XSTL_REG_CASE(5, __rdi)
+    XSTL_REG_CASE(6, __rbp)
+    XSTL_REG_CASE(7, __rsp)
+    XSTL_REG_CASE(8, __r8)
+    XSTL_REG_CASE(9, __r9)
+    XSTL_REG_CASE(10, __r10)
+    XSTL_REG_CASE(11, __r11)
+    XSTL_REG_CASE(12, __r12)
+    XSTL_REG_CASE(13, __r13)
+    XSTL_REG_CASE(14, __r14)
+    XSTL_REG_CASE(15, __r15)
+    XSTL_REG_CASE(16, __rip)
+    default:
+        return false;
+    }
+#undef XSTL_REG_CASE
+#else // Darwin arm64
+    if (n < 29)
+    {
+        *value = (uint64)uc->uc_mcontext->__ss.__x[n];
+        return true;
+    }
+    switch (n)
+    {
+    case 29: *value = (uint64)uc->uc_mcontext->__ss.__fp; return true;
+    case 30: *value = (uint64)uc->uc_mcontext->__ss.__lr; return true;
+    case 31: *value = (uint64)uc->uc_mcontext->__ss.__sp; return true;
+    default: return false;
+    }
+#endif
+}
+
+// Writes the program counter of the context.
+void writePc(ucontext_t* uc, uint64 pc)
+{
+#if defined(__linux__) && defined(__x86_64__)
+    uc->uc_mcontext.gregs[REG_RIP] = (greg_t)pc;
+#elif defined(__linux__) && defined(__aarch64__)
+    uc->uc_mcontext.pc = pc;
+#elif defined(__APPLE__) && defined(__x86_64__)
+    uc->uc_mcontext->__ss.__rip = pc;
+#else // Darwin arm64
+    uc->uc_mcontext->__ss.__pc = pc;
+#endif
+}
+
+#endif // XSTL_FAULT_REGISTERS
+
 // True when si_code says that a program sent the signal (kill, tkill, a queue
 // or a timer) instead of the hardware raising it. Linux reports these with
 // codes <= 0; Darwin reports them with SI_USER and its relatives, which are
@@ -171,6 +265,7 @@ void faultTrampoline(int signo, siginfo_t* info, void* context)
         fault.pc = readPc(context);
         fault.address = readAddress(signo, info);
         fault.code = (info != NULL) ? (uint32)info->si_code : 0;
+        fault.context = context;
         repaired = handler(fault, g_context);
     }
     if (repaired)
@@ -273,6 +368,55 @@ int32 cFaultCatcher::install(FaultHandler handler, void* context)
     g_handler = handler;
     pthread_mutex_unlock(&g_lock);
     return 0;
+}
+
+int32 cFaultCatcher::getPc(const sFault& fault, uint64* pc)
+{
+#if defined(XSTL_FAULT_REGISTERS)
+    if (pc == NULL || fault.context == NULL)
+    {
+        return -EINVAL;
+    }
+    *pc = readPc(fault.context);
+    return 0;
+#else
+    (void)fault;
+    (void)pc;
+    return -ENOSYS;
+#endif
+}
+
+int32 cFaultCatcher::setPc(const sFault& fault, uint64 pc)
+{
+#if defined(XSTL_FAULT_REGISTERS)
+    if (fault.context == NULL)
+    {
+        return -EINVAL;
+    }
+    writePc(static_cast<ucontext_t*>(fault.context), pc);
+    return 0;
+#else
+    (void)fault;
+    (void)pc;
+    return -ENOSYS;
+#endif
+}
+
+int32 cFaultCatcher::getRegister(const sFault& fault, uint32 n, uint64* value)
+{
+#if defined(XSTL_FAULT_REGISTERS)
+    if (value == NULL || fault.context == NULL)
+    {
+        return -EINVAL;
+    }
+    const ucontext_t* uc = static_cast<const ucontext_t*>(fault.context);
+    return readRegister(uc, n, value) ? 0 : -EINVAL;
+#else
+    (void)fault;
+    (void)n;
+    (void)value;
+    return -ENOSYS;
+#endif
 }
 
 int32 cFaultCatcher::installOnThisThread()

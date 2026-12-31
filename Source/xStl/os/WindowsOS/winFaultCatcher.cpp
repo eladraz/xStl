@@ -108,6 +108,60 @@ uint64 readPc(const CONTEXT* context)
 #endif
 }
 
+#if defined(_M_X64) || defined(__x86_64__) || defined(_M_ARM64) || defined(__aarch64__)
+#define XSTL_FAULT_REGISTERS 1
+
+// The field of the context record that holds general register n, numbered as
+// the DWARF mapping of the CPU. Returns NULL for a number the CPU does not have.
+DWORD64* registerSlot(CONTEXT* context, uint32 n)
+{
+#if defined(_M_X64) || defined(__x86_64__)
+    switch (n)
+    {
+    case 0: return &context->Rax;
+    case 1: return &context->Rdx;
+    case 2: return &context->Rcx;
+    case 3: return &context->Rbx;
+    case 4: return &context->Rsi;
+    case 5: return &context->Rdi;
+    case 6: return &context->Rbp;
+    case 7: return &context->Rsp;
+    case 8: return &context->R8;
+    case 9: return &context->R9;
+    case 10: return &context->R10;
+    case 11: return &context->R11;
+    case 12: return &context->R12;
+    case 13: return &context->R13;
+    case 14: return &context->R14;
+    case 15: return &context->R15;
+    case 16: return &context->Rip;
+    default: return NULL;
+    }
+#else
+    if (n <= 30)
+    {
+        return &context->X[n];
+    }
+    if (n == 31)
+    {
+        return &context->Sp;
+    }
+    return NULL;
+#endif
+}
+
+// Writes the program counter of the context record.
+void writePc(CONTEXT* context, uint64 pc)
+{
+#if defined(_M_X64) || defined(__x86_64__)
+    context->Rip = pc;
+#else
+    context->Pc = pc;
+#endif
+}
+
+#endif // XSTL_FAULT_REGISTERS
+
 /*
  * The filter. A fault goes to the callback: when the callback repairs it the
  * faulting instruction runs again (EXCEPTION_CONTINUE_EXECUTION), otherwise the
@@ -146,6 +200,7 @@ LONG WINAPI faultFilter(EXCEPTION_POINTERS* info)
         fault.address = (uint64)record->ExceptionInformation[1];
     }
     fault.code = (uint32)record->ExceptionCode;
+    fault.context = info->ContextRecord;
     if (handler(fault, g_context))
     {
         return EXCEPTION_CONTINUE_EXECUTION;
@@ -171,6 +226,60 @@ int32 cFaultCatcher::install(FaultHandler handler, void* context)
     g_context = context;
     g_handler = handler;
     return 0;
+}
+
+int32 cFaultCatcher::getPc(const sFault& fault, uint64* pc)
+{
+#if defined(XSTL_FAULT_REGISTERS)
+    if (pc == NULL || fault.context == NULL)
+    {
+        return -EINVAL;
+    }
+    *pc = readPc(static_cast<const CONTEXT*>(fault.context));
+    return 0;
+#else
+    (void)fault;
+    (void)pc;
+    return -ENOSYS;
+#endif
+}
+
+int32 cFaultCatcher::setPc(const sFault& fault, uint64 pc)
+{
+#if defined(XSTL_FAULT_REGISTERS)
+    if (fault.context == NULL)
+    {
+        return -EINVAL;
+    }
+    writePc(static_cast<CONTEXT*>(fault.context), pc);
+    return 0;
+#else
+    (void)fault;
+    (void)pc;
+    return -ENOSYS;
+#endif
+}
+
+int32 cFaultCatcher::getRegister(const sFault& fault, uint32 n, uint64* value)
+{
+#if defined(XSTL_FAULT_REGISTERS)
+    if (value == NULL || fault.context == NULL)
+    {
+        return -EINVAL;
+    }
+    DWORD64* slot = registerSlot(static_cast<CONTEXT*>(fault.context), n);
+    if (slot == NULL)
+    {
+        return -EINVAL;
+    }
+    *value = (uint64)*slot;
+    return 0;
+#else
+    (void)fault;
+    (void)n;
+    (void)value;
+    return -ENOSYS;
+#endif
 }
 
 int32 cFaultCatcher::installOnThisThread()
