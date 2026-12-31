@@ -367,9 +367,18 @@ public:
         test_scmRights();
         test_errors();
         test_acceptErrors();
+        // The SIGPIPE tests need the default action: a process may start with SIGPIPE ignored (it is inherited),
+        // and Darwin then discards the signal even while it is blocked, so a pending SIGPIPE could not be made.
+        struct sigaction defaultAction;
+        memset(&defaultAction, 0, sizeof(defaultAction));
+        defaultAction.sa_handler = SIG_DFL;
+        sigemptyset(&defaultAction.sa_mask);
+        struct sigaction saved;
+        TESTS_ASSERT(sigaction(SIGPIPE, &defaultAction, &saved) == 0);
         test_noSigPipe();
         test_noSigPipeKeepsPending();
         test_noSigPipeWithOtherThread();
+        TESTS_ASSERT(sigaction(SIGPIPE, &saved, NULL) == 0);
 #else
         test_unsupported();
 #endif
