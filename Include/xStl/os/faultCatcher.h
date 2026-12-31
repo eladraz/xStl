@@ -55,12 +55,12 @@
  *    exception search. A fault the callback repairs is caught again, so one
  *    install() serves any number of faults.
  *
- *    Unix: SIGSEGV, SIGBUS, SIGILL and SIGFPE. The disposition is reset to the
- *    default when the handler starts (SA_RESETHAND), so a fault inside the
- *    callback ends the process. When the callback returns true the handler is
- *    armed again with sigaction() before the faulting instruction retries. A
- *    fault after a false return, or while the handler is not installed, ends
- *    the process as before install(). Threads with an alternate signal stack
+ *    Unix: SIGSEGV, SIGBUS, SIGILL and SIGFPE. The handler stays installed for
+ *    every thread, so the callback may run on several threads at once. A fault
+ *    on a thread inside its own callback is not passed to the callback again:
+ *    the process ends. At most 64 callbacks run at once; a fault that finds
+ *    the table full ends the process. A fault after a false return, or while
+ *    the handler is not installed, ends the process as before install(). Threads with an alternate signal stack
  *    (the caller of install(), or any thread after installOnThisThread()) still
  *    reach the callback on a stack overflow. The program counter is read on
  *    Linux x86-64, arm64 and riscv64 and on macOS x86-64 and arm64; on other
@@ -77,7 +77,9 @@
  *    sFault::code is the NTSTATUS exception code. The filter sees only
  *    exceptions no __try block handled and is not called under a debugger.
  *    The program counter is read on x86-64 and arm64. Handlers are
- *    process-wide, so installOnThisThread() does nothing.
+ *    process-wide, so installOnThisThread() does nothing. The callback may run
+ *    on several threads at once. A fault on the same thread inside the callback
+ *    is not passed to the callback again: the search goes on and the process ends.
  *
  *    Signal ownership: the synchronous faults SIGSEGV, SIGBUS, SIGILL and
  *    SIGFPE belong to this class. cFaultCatcher and cPosixSignals::installCatcher()
