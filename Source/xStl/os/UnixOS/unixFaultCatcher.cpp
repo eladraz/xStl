@@ -67,7 +67,7 @@ void* volatile g_context = NULL;
 // The dispositions from before the first install(), restored by uninstall().
 struct sigaction g_previous[g_faultCount];
 // The disposition that arms every fault signal. Built by the first install()
-// and read by the handler, which re-arms a signal with sigaction() alone.
+// and read by the handler.
 struct sigaction g_armed;
 bool g_installed = false;
 pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -246,18 +246,68 @@ uint8 kindForSignal(int signo)
     return FAULT_KIND_SEGV;
 }
 
-// Async-signal-safe: loads, the callback, sigaction, signal, sigprocmask and
-// raise, with errno kept. SA_RESETHAND has already restored the default
-// disposition, so a fault inside the callback ends the process. A repaired
-// fault re-arms the handler. Any other fault takes the default action, which
-// ends the process: SIG_DFL is set, the signal is unblocked (it is blocked
-// while this handler runs), and the signal is raised again.
+// The threads whose callback is running, as pthread_self() values. A slot is
+// claimed by its own thread with a compare-and-swap and cleared by it, so a
+// fault on a thread finds its own id there when it happens inside the callback.
+const int g_guardSlots = 64;
+uintptr_t g_guard[g_guardSlots];
+
+// True when the thread is in its callback already.
+bool inCallback(uintptr_t self)
+{
+    for (int i = 0; i < g_guardSlots; i++)
+    {
+        if (__atomic_load_n(&g_guard[i], __ATOMIC_ACQUIRE) == self)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Claims a free slot for the thread. False when the table is full.
+bool claimSlot(uintptr_t self)
+{
+    for (int i = 0; i < g_guardSlots; i++)
+    {
+        uintptr_t expected = 0;
+        if (__atomic_compare_exchange_n(&g_guard[i], &expected, self, false,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Frees the thread's slot.
+void releaseSlot(uintptr_t self)
+{
+    for (int i = 0; i < g_guardSlots; i++)
+    {
+        if (__atomic_load_n(&g_guard[i], __ATOMIC_ACQUIRE) == self)
+        {
+            __atomic_store_n(&g_guard[i], (uintptr_t)0, __ATOMIC_RELEASE);
+            return;
+        }
+    }
+}
+
+// Async-signal-safe: loads, the callback, signal, sigprocmask and raise, with
+// errno kept. The handler stays installed for every thread, so faults on other
+// threads reach the callback while one callback runs. A fault on a thread
+// inside its own callback is not passed on again: it takes the default action,
+// which ends the process. The table being full has the same result. A repaired
+// fault returns and the faulting instruction retries. Any other fault takes the
+// default action: SIG_DFL is set, the signal is unblocked, and the signal is
+// raised again.
 void faultTrampoline(int signo, siginfo_t* info, void* context)
 {
     int savedErrno = errno;
     FaultHandler handler = g_handler;
     bool repaired = false;
-    if (handler != NULL)
+    const uintptr_t self = (uintptr_t)pthread_self();
+    if (handler != NULL && !inCallback(self) && claimSlot(self))
     {
         sFault fault;
         fault.signo = signo;
@@ -267,12 +317,9 @@ void faultTrampoline(int signo, siginfo_t* info, void* context)
         fault.code = (info != NULL) ? (uint32)info->si_code : 0;
         fault.context = context;
         repaired = handler(fault, g_context);
+        releaseSlot(self);
     }
-    if (repaired)
-    {
-        sigaction(signo, &g_armed, NULL);
-    }
-    else
+    if (!repaired)
     {
         signal(signo, SIG_DFL);
         sigset_t unblock;
@@ -343,10 +390,14 @@ int32 cFaultCatcher::install(FaultHandler handler, void* context)
         memset(&g_armed, 0, sizeof(g_armed));
         g_armed.sa_sigaction = faultTrampoline;
         sigemptyset(&g_armed.sa_mask);
-        g_armed.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND;
+        // SA_NODEFER: the fault signal is not blocked while the handler runs,
+        // so a fault inside the callback reaches the handler, where the guard
+        // ends the process. A blocked synchronous fault is not delivered on
+        // every system, and the faulting instruction would run again.
+        g_armed.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER;
     }
-    // The first install saves the original dispositions. Later calls re-arm
-    // them, which is needed after a fault has reset them to the default.
+    // The first install saves the original dispositions. Later calls only set
+    // the handler again, after a non-repaired fault has set the default.
     for (int i = 0; i < g_faultCount; i++)
     {
         if (sigaction(g_faultSignals[i], &g_armed, g_installed ? NULL : &g_previous[i]) != 0)

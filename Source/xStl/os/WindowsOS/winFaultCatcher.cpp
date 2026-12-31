@@ -55,6 +55,10 @@ const int32 g_linuxSigno[] = { 11, 7, 4, 8 };
 FaultHandler volatile g_handler = NULL;
 void* volatile g_context = NULL;
 
+// Set on a thread while its callback runs. A fault on that thread inside the
+// callback is not passed on to the callback again.
+__declspec(thread) bool g_inCallback = false;
+
 // The filter installed before the first install(), restored by uninstall().
 LPTOP_LEVEL_EXCEPTION_FILTER g_previousFilter = NULL;
 bool g_installed = false;
@@ -201,11 +205,14 @@ LONG WINAPI faultFilter(EXCEPTION_POINTERS* info)
     }
     fault.code = (uint32)record->ExceptionCode;
     fault.context = info->ContextRecord;
-    if (handler(fault, g_context))
+    if (g_inCallback)
     {
-        return EXCEPTION_CONTINUE_EXECUTION;
+        return EXCEPTION_CONTINUE_SEARCH;
     }
-    return EXCEPTION_CONTINUE_SEARCH;
+    g_inCallback = true;
+    const bool repaired = handler(fault, g_context);
+    g_inCallback = false;
+    return repaired ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
 }
 
 } // namespace

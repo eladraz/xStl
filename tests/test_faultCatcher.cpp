@@ -299,6 +299,33 @@ void fillBlock(uint64* block, const void* page)
     block[TEST_FAULT_REGISTER] = (uint64)(uintptr_t)page;
 }
 
+// One thread of the concurrent test: it makes its faulting loads on its own
+// protected page and checks each result.
+struct sFaultThread
+{
+    uint32 bad;      ///< Rounds whose result was not 77.
+    uint32 rounds;   ///< How many faulting loads the thread makes.
+};
+
+void* faultThread(void* arg)
+{
+    sFaultThread* thread = static_cast<sFaultThread*>(arg);
+    const uint64 pageSize = cVirtualMemory::getPageSize();
+    cVirtualMemory mem(pageSize);
+    mem.protectNoAccess(0, pageSize);
+    uint64 block[TEST_BLOCK_SIZE];
+    for (uint32 i = 0; i < thread->rounds; i++)
+    {
+        fillBlock(block, mem.getBase());
+        plantAndLoad(block);
+        if (block[TEST_RESULT_SLOT] != 77)
+        {
+            thread->bad++;
+        }
+    }
+    return NULL;
+}
+
 #endif // __aarch64__ || __x86_64__
 
 #if defined(__aarch64__) || defined(__x86_64__)
@@ -340,6 +367,14 @@ bool probeErrors(const sFault& fault, void* context)
 __attribute__((noinline)) void storeByte(volatile uint8* p)
 {
     *p = 0x5A;
+}
+
+// Stores into the page that is still protected: a fault inside the callback.
+bool faultInside(const sFault& fault, void* context)
+{
+    (void)fault;
+    storeByte(static_cast<volatile uint8*>(context));
+    return true;
 }
 
 // Sends a signal to the calling thread and waits for its delivery.
@@ -459,8 +494,8 @@ public:
     }
 
     // Two faults on two pages, each repaired by a callback that returns true.
-    // The second fault is caught only because the handler re-armed itself
-    // after the first one; without that, the process would end here.
+    // The second fault is caught only because the handler stays installed
+    // after a repaired fault; a handler that resets itself would end the process here.
     void test_repairedFaultsRearm()
     {
         const uint64 pageSize = cVirtualMemory::getPageSize();
@@ -536,6 +571,66 @@ public:
 #endif
     }
 
+#if defined(__aarch64__) || defined(__x86_64__)
+    // The callback of the concurrent test: it counts the faults and skips each
+    // load. The counter is shared by the threads, so it is updated atomically.
+    static bool countAndSkip(const sFault& fault, void* context)
+    {
+        volatile uint32* count = static_cast<volatile uint32*>(context);
+        __atomic_add_fetch(count, 1, __ATOMIC_ACQ_REL);
+        return cFaultCatcher::setPc(fault, fault.pc + TEST_LOAD_LENGTH) == 0;
+    }
+#endif
+
+    // Two threads fault repeatedly and at the same time with one callback. The
+    // handler is installed for every thread, so neither thread's fault ends the
+    // process, every register check passes and every fault is counted.
+    void test_concurrentFaults()
+    {
+#if defined(__aarch64__) || defined(__x86_64__)
+        volatile uint32 count = 0;
+        TESTS_ASSERT(cFaultCatcher::install(countAndSkip, (void*)&count) == 0);
+
+        sFaultThread a = { 0, 500 };
+        sFaultThread b = { 0, 500 };
+        pthread_t ta;
+        pthread_t tb;
+        TESTS_ASSERT(pthread_create(&ta, NULL, faultThread, &a) == 0);
+        TESTS_ASSERT(pthread_create(&tb, NULL, faultThread, &b) == 0);
+        TESTS_ASSERT(pthread_join(ta, NULL) == 0);
+        TESTS_ASSERT(pthread_join(tb, NULL) == 0);
+        cFaultCatcher::uninstall();
+
+        TESTS_ASSERT(a.bad == 0);
+        TESTS_ASSERT(b.bad == 0);
+        TESTS_ASSERT(count == 1000);
+#endif
+    }
+
+    // A fault inside the callback ends the process as it did before the handler
+    // was kept for every thread: the child dies by the fault signal and never
+    // reaches its exit.
+    void test_faultInCallbackEndsProcess()
+    {
+        const uint64 pageSize = cVirtualMemory::getPageSize();
+        cVirtualMemory mem(pageSize);
+        mem.protectNoAccess(0, pageSize);
+
+        const pid_t pid = fork();
+        TESTS_ASSERT(pid >= 0);
+        if (pid == 0)
+        {
+            cFaultCatcher::install(faultInside, mem.getBase());
+            storeByte(mem.getBase());
+            _exit(3);
+        }
+        int status = 0;
+        TESTS_ASSERT(waitpid(pid, &status, 0) == pid);
+        TESTS_ASSERT(WIFSIGNALED(status));
+        // A protection failure is SIGSEGV on Linux and SIGBUS on macOS
+        TESTS_ASSERT(WTERMSIG(status) == SIGSEGV || WTERMSIG(status) == SIGBUS);
+    }
+
     virtual void test()
     {
         test_installReturns();
@@ -546,6 +641,8 @@ public:
         test_repairedFaultsRearm();
         test_faultRegisters();
         test_registerErrors();
+        test_concurrentFaults();
+        test_faultInCallbackEndsProcess();
     }
 
     // Return the name of the module
