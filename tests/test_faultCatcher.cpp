@@ -39,7 +39,11 @@
  * (which needs the handler to re-arm itself), and the kind of each fault. The
  * fault's program counter is checked against the function that holds the
  * store. A callback that returns false ends the process, so that path would
- * need a child process and is not tested here. Windows has no test here.
+ * need a child process and is not tested here. The register accessors are
+ * tested on x86-64, arm64 and riscv64: a callback skips a faulting load by
+ * moving the program counter past it, and reads back a register planted before
+ * the load.
+ * Windows has no test here.
  *
  * Author: Elad Raz <e@eladraz.com>
  */
@@ -52,6 +56,9 @@
 #include <signal.h>
 #include <stdint.h>
 #include <string.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 #include "xStl/types.h"
@@ -98,11 +105,351 @@ bool restorePage(const sFault& fault, void* context)
     return true;
 }
 
+// The register probe. A block of uint64 holds the planted value of register n
+// at index n (DWARF numbering). The probe loads every register from the block,
+// faults on a protected page, and the callback skips the load and compares every
+// register with the block. The block itself is the base register of the probe.
+// Slots 32 and 33 keep the caller's frame pointer and link register (arm64) or
+// frame pointer (x86-64), slot 34 receives the result after the fault.
+// The register probe runs on the CPUs with a register layout below.
+#if defined(__aarch64__) || defined(__x86_64__) || (defined(__riscv) && __riscv_xlen == 64)
+#define TEST_REGISTERS 1
+#endif
+
+#define TEST_BLOCK_SIZE 40
+#define TEST_RESULT_SLOT 34
+#define TEST_SAVE_SLOT 32
+#if defined(__aarch64__)
+#define TEST_REGISTER_COUNT 32          // x0 to x30 and sp
+#define TEST_SP_REGISTER 31
+#define TEST_BASE_REGISTER 16           // x16 holds the block
+#define TEST_FAULT_REGISTER 17          // x17 holds the protected page
+#define TEST_LOAD_LENGTH 4
+#elif defined(__x86_64__)
+#define TEST_REGISTER_COUNT 17          // rax to r15 and rip (16)
+#define TEST_SP_REGISTER 7              // rsp is not planted
+#define TEST_BASE_REGISTER 15           // r15 holds the block
+#define TEST_FAULT_REGISTER 1           // rdx holds the protected page
+#define TEST_PC_REGISTER 16             // rip, compared with the fault's pc
+#define TEST_LOAD_LENGTH 3
+#elif defined(__riscv)
+#define TEST_REGISTER_COUNT 32          // x0 to x31
+#define TEST_SP_REGISTER 2              // sp is not planted
+#define TEST_BASE_REGISTER 31           // t6 holds the block
+#define TEST_FAULT_REGISTER 30          // t5 holds the protected page
+#define TEST_LOAD_LENGTH 4
+#endif
+
+#if defined(TEST_REGISTERS)
+
+// What the register callback saw. It skips the load by moving pc past it.
+struct sSkipRecord
+{
+    volatile uint32 calls;  ///< How many times the callback ran.
+    const uint64* block;    ///< The planted values.
+    uint64 faultPc;         ///< fault.pc as the callback received it.
+    uint64 pc;              ///< The program counter getPc read.
+    uint32 mismatches;      ///< Registers that differ from the block.
+    int32 rcPc;             ///< getPc's result.
+    int32 rcRegisterEnd;    ///< getRegister on the first number past the CPU's last.
+    int32 rcSet;            ///< setPc's result.
+};
+
+// True when the probe plants register n. The platform registers are not: x18
+// on arm64 (Darwin), and gp and tp on riscv64, which the C library relies on.
+bool isPlanted(uint32 n)
+{
+#if defined(__aarch64__)
+    return n != 18;
+#elif defined(__riscv)
+    return n != 3 && n != 4;
+#else
+    (void)n;
+    return true;
+#endif
+}
+
+// Counts the registers of the fault that differ from the planted block. Every
+// number below TEST_REGISTER_COUNT must read; the stack pointer must be non-zero,
+// the program counter must equal fault.pc, and an unplanted register is not compared.
+uint32 countMismatches(const sFault& fault, const uint64* block)
+{
+    uint32 bad = 0;
+    for (uint32 n = 0; n < TEST_REGISTER_COUNT; n++)
+    {
+        uint64 value = 0;
+        if (cFaultCatcher::getRegister(fault, n, &value) != 0)
+        {
+            bad++;
+            continue;
+        }
+        if (n == TEST_SP_REGISTER)
+        {
+            if (value == 0)
+            {
+                bad++;
+            }
+        }
+#if defined(TEST_PC_REGISTER)
+        else if (n == TEST_PC_REGISTER)
+        {
+            if (value != fault.pc)
+            {
+                bad++;
+            }
+        }
+#endif
+        else if (isPlanted(n) && value != block[n])
+        {
+            bad++;
+        }
+    }
+    return bad;
+}
+
+// Skips the faulting load of plantAndLoad and records what it saw. A second
+// call means that the skip did not work: the callback then returns false, so
+// the process ends instead of looping on the same load.
+bool skipLoad(const sFault& fault, void* context)
+{
+    sSkipRecord* rec = static_cast<sSkipRecord*>(context);
+    rec->calls = rec->calls + 1;
+    if (rec->calls != 1)
+    {
+        return false;
+    }
+    rec->faultPc = fault.pc;
+    rec->mismatches = countMismatches(fault, rec->block);
+    rec->rcPc = cFaultCatcher::getPc(fault, &rec->pc);
+    uint64 unused = 0;
+    rec->rcRegisterEnd = cFaultCatcher::getRegister(fault, TEST_REGISTER_COUNT, &unused);
+    rec->rcSet = cFaultCatcher::setPc(fault, fault.pc + TEST_LOAD_LENGTH);
+    return rec->rcSet == 0;
+}
+
+#if defined(__aarch64__)
+// Loads x0 to x30 (except x18) from the block, faults on the page in x17, and
+// writes 77 to the result slot. The frame pointer and link register are saved
+// in the block first and restored after the fault.
+__attribute__((noinline)) void plantAndLoad(uint64* block)
+{
+    register uint64* base asm("x16") = block;
+    asm volatile(
+        "str x29, [x16, #256]\n"
+        "str x30, [x16, #264]\n"
+        "ldr x0, [x16, #0]\n"
+        "ldr x1, [x16, #8]\n"
+        "ldr x2, [x16, #16]\n"
+        "ldr x3, [x16, #24]\n"
+        "ldr x4, [x16, #32]\n"
+        "ldr x5, [x16, #40]\n"
+        "ldr x6, [x16, #48]\n"
+        "ldr x7, [x16, #56]\n"
+        "ldr x8, [x16, #64]\n"
+        "ldr x9, [x16, #72]\n"
+        "ldr x10, [x16, #80]\n"
+        "ldr x11, [x16, #88]\n"
+        "ldr x12, [x16, #96]\n"
+        "ldr x13, [x16, #104]\n"
+        "ldr x14, [x16, #112]\n"
+        "ldr x15, [x16, #120]\n"
+        "ldr x17, [x16, #136]\n"
+        "ldr x19, [x16, #152]\n"
+        "ldr x20, [x16, #160]\n"
+        "ldr x21, [x16, #168]\n"
+        "ldr x22, [x16, #176]\n"
+        "ldr x23, [x16, #184]\n"
+        "ldr x24, [x16, #192]\n"
+        "ldr x25, [x16, #200]\n"
+        "ldr x26, [x16, #208]\n"
+        "ldr x27, [x16, #216]\n"
+        "ldr x28, [x16, #224]\n"
+        "ldr x29, [x16, #232]\n"
+        "ldr x30, [x16, #240]\n"
+        "ldr x2, [x17]\n"
+        "ldr x29, [x16, #256]\n"
+        "ldr x30, [x16, #264]\n"
+        "mov x0, #77\n"
+        "str x0, [x16, #272]\n"
+        :
+        : "r"(base)
+        : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11",
+          "x12", "x13", "x14", "x15", "x17", "x19", "x20", "x21", "x22", "x23",
+          "x24", "x25", "x26", "x27", "x28", "memory");
+}
+#elif defined(__riscv)
+// Loads x1 and x5 to x31 from the block, except x2 to x4 (sp, gp and tp) and
+// the base t6, which holds the block already. ra and s0 are saved in the block
+// first and restored after the fault. The load of t5 faults on the page in t5.
+__attribute__((noinline)) void plantAndLoad(uint64* block)
+{
+    register uint64* base asm("t6") = block;
+    asm volatile(
+        "sd ra, 264(t6)\n"
+        "sd s0, 256(t6)\n"
+        "ld ra, 8(t6)\n"
+        "ld t0, 40(t6)\n"
+        "ld t1, 48(t6)\n"
+        "ld t2, 56(t6)\n"
+        "ld s0, 64(t6)\n"
+        "ld s1, 72(t6)\n"
+        "ld a0, 80(t6)\n"
+        "ld a1, 88(t6)\n"
+        "ld a2, 96(t6)\n"
+        "ld a3, 104(t6)\n"
+        "ld a4, 112(t6)\n"
+        "ld a5, 120(t6)\n"
+        "ld a6, 128(t6)\n"
+        "ld a7, 136(t6)\n"
+        "ld s2, 144(t6)\n"
+        "ld s3, 152(t6)\n"
+        "ld s4, 160(t6)\n"
+        "ld s5, 168(t6)\n"
+        "ld s6, 176(t6)\n"
+        "ld s7, 184(t6)\n"
+        "ld s8, 192(t6)\n"
+        "ld s9, 200(t6)\n"
+        "ld s10, 208(t6)\n"
+        "ld s11, 216(t6)\n"
+        "ld t3, 224(t6)\n"
+        "ld t4, 232(t6)\n"
+        "ld t5, 240(t6)\n"
+        "ld t0, 0(t5)\n"
+        "ld ra, 264(t6)\n"
+        "ld s0, 256(t6)\n"
+        "li t0, 77\n"
+        "sd t0, 272(t6)\n"
+        :
+        : "r"(base)
+        : "t0", "t1", "t2", "s1", "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7",
+          "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "t3", "t4",
+          "t5", "memory");
+}
+#elif defined(__x86_64__)
+// Loads rax, rdx, rcx, rbx, rsi, rdi, rbp and r8 to r14 from the block, faults
+// on the page in rdx, and writes 77 to the result slot. rbp is saved in the
+// block first and restored after the fault.
+__attribute__((noinline)) void plantAndLoad(uint64* block)
+{
+    register uint64* base asm("r15") = block;
+    asm volatile(
+        "movq %%rbp, 256(%%r15)\n"
+        "movq 48(%%r15), %%rbp\n"
+        "movq 0(%%r15), %%rax\n"
+        "movq 8(%%r15), %%rdx\n"
+        "movq 16(%%r15), %%rcx\n"
+        "movq 24(%%r15), %%rbx\n"
+        "movq 32(%%r15), %%rsi\n"
+        "movq 40(%%r15), %%rdi\n"
+        "movq 64(%%r15), %%r8\n"
+        "movq 72(%%r15), %%r9\n"
+        "movq 80(%%r15), %%r10\n"
+        "movq 88(%%r15), %%r11\n"
+        "movq 96(%%r15), %%r12\n"
+        "movq 104(%%r15), %%r13\n"
+        "movq 112(%%r15), %%r14\n"
+        "movq (%%rdx), %%rcx\n"
+        "movq 256(%%r15), %%rbp\n"
+        "movq $77, 272(%%r15)\n"
+        :
+        : "r"(base)
+        : "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11",
+          "r12", "r13", "r14", "memory");
+}
+#endif
+
+// Fills a block for plantAndLoad: distinct values, the block as the base
+// register and the protected page as the faulting address.
+void fillBlock(uint64* block, const void* page)
+{
+    memset(block, 0, sizeof(uint64) * TEST_BLOCK_SIZE);
+    for (uint32 n = 0; n < 32; n++)
+    {
+        block[n] = 0x1000 + 0x10 * n;
+    }
+#if defined(__riscv)
+    block[0] = 0;   // x0 is hardwired to zero
+#endif
+    block[TEST_BASE_REGISTER] = (uint64)(uintptr_t)block;
+    block[TEST_FAULT_REGISTER] = (uint64)(uintptr_t)page;
+}
+
+// One thread of the concurrent test: it makes its faulting loads on its own
+// protected page and checks each result.
+struct sFaultThread
+{
+    uint32 bad;      ///< Rounds whose result was not 77.
+    uint32 rounds;   ///< How many faulting loads the thread makes.
+};
+
+void* faultThread(void* arg)
+{
+    sFaultThread* thread = static_cast<sFaultThread*>(arg);
+    const uint64 pageSize = cVirtualMemory::getPageSize();
+    cVirtualMemory mem(pageSize);
+    mem.protectNoAccess(0, pageSize);
+    uint64 block[TEST_BLOCK_SIZE];
+    for (uint32 i = 0; i < thread->rounds; i++)
+    {
+        fillBlock(block, mem.getBase());
+        plantAndLoad(block);
+        if (block[TEST_RESULT_SLOT] != 77)
+        {
+            thread->bad++;
+        }
+    }
+    return NULL;
+}
+
+#endif // TEST_REGISTERS
+
+#if defined(TEST_REGISTERS)
+
+// What the error probe saw on a synthetic signal.
+struct sProbeRecord
+{
+    int32 rcBadNumber;      ///< getRegister with a number the CPU does not have.
+    int32 rcNullValue;      ///< getRegister with a NULL output.
+    int32 rcNoContextPc;    ///< getPc on a fault without a context.
+    int32 rcNoContextSet;   ///< setPc on a fault without a context.
+    int32 rcNoContextReg;   ///< getRegister on a fault without a context.
+    int32 rcNullPc;         ///< getPc with a NULL output.
+    bool hasContext;        ///< The synthetic signal carries a context.
+};
+
+// Probes the error results of the register accessors. It returns true, so the
+// synthetic signal resumes after the probe.
+bool probeErrors(const sFault& fault, void* context)
+{
+    sProbeRecord* rec = static_cast<sProbeRecord*>(context);
+    uint64 value = 0;
+    rec->hasContext = fault.context != NULL;
+    rec->rcBadNumber = cFaultCatcher::getRegister(fault, 99, &value);
+    rec->rcNullValue = cFaultCatcher::getRegister(fault, 0, NULL);
+    rec->rcNullPc = cFaultCatcher::getPc(fault, NULL);
+    sFault detached = fault;
+    detached.context = NULL;
+    rec->rcNoContextPc = cFaultCatcher::getPc(detached, &value);
+    rec->rcNoContextSet = cFaultCatcher::setPc(detached, 0);
+    rec->rcNoContextReg = cFaultCatcher::getRegister(detached, 0, &value);
+    return true;
+}
+
+#endif // TEST_REGISTERS
+
 // The store that faults. It must stay a separate function: the test checks
 // that the program counter lies inside it.
 __attribute__((noinline)) void storeByte(volatile uint8* p)
 {
     *p = 0x5A;
+}
+
+// Stores into the page that is still protected: a fault inside the callback.
+bool faultInside(const sFault& fault, void* context)
+{
+    (void)fault;
+    storeByte(static_cast<volatile uint8*>(context));
+    return true;
 }
 
 // Sends a signal to the calling thread and waits for its delivery.
@@ -222,8 +569,8 @@ public:
     }
 
     // Two faults on two pages, each repaired by a callback that returns true.
-    // The second fault is caught only because the handler re-armed itself
-    // after the first one; without that, the process would end here.
+    // The second fault is caught only because the handler stays installed
+    // after a repaired fault; a handler that resets itself would end the process here.
     void test_repairedFaultsRearm()
     {
         const uint64 pageSize = cVirtualMemory::getPageSize();
@@ -245,6 +592,120 @@ public:
         TESTS_ASSERT(mem.getBase()[pageSize] == 0x5A);
     }
 
+    // Every register of the machine reads back the value planted before a
+    // faulting load (the frame pointer and link register included), the
+    // register past the CPU's last gives -EINVAL, and the program counter read
+    // by getPc equals fault.pc. The skip then runs the code after the load.
+    void test_faultRegisters()
+    {
+#if defined(TEST_REGISTERS)
+        const uint64 pageSize = cVirtualMemory::getPageSize();
+        cVirtualMemory mem(2 * pageSize);
+        mem.protectNoAccess(0, pageSize);
+        uint64 block[TEST_BLOCK_SIZE];
+        fillBlock(block, mem.getBase());
+
+        sSkipRecord rec;
+        memset(&rec, 0, sizeof(rec));
+        rec.block = block;
+        TESTS_ASSERT(cFaultCatcher::install(skipLoad, &rec) == 0);
+        plantAndLoad(block);
+        cFaultCatcher::uninstall();
+
+        TESTS_ASSERT(rec.calls == 1);
+        TESTS_ASSERT(rec.mismatches == 0);
+        TESTS_ASSERT(rec.rcPc == 0);
+        TESTS_ASSERT(rec.pc == rec.faultPc);
+        TESTS_ASSERT(rec.rcRegisterEnd == -EINVAL);
+        TESTS_ASSERT(rec.rcSet == 0);
+        const uint64 start = (uint64)reinterpret_cast<uintptr_t>(&plantAndLoad);
+        TESTS_ASSERT(rec.pc >= start);
+        TESTS_ASSERT(rec.pc < start + 256);
+        TESTS_ASSERT(block[TEST_RESULT_SLOT] == 77);
+#endif
+    }
+
+    // The accessors refuse a NULL output, a register the CPU does not have and
+    // a fault without a context.
+    void test_registerErrors()
+    {
+#if defined(TEST_REGISTERS)
+        sProbeRecord rec;
+        memset(&rec, 0, sizeof(rec));
+        TESTS_ASSERT(cFaultCatcher::install(probeErrors, &rec) == 0);
+        TESTS_ASSERT(signalSelf(SIGFPE) == 0);
+        cFaultCatcher::uninstall();
+
+        TESTS_ASSERT(rec.hasContext);
+        TESTS_ASSERT(rec.rcBadNumber == -EINVAL);
+        TESTS_ASSERT(rec.rcNullValue == -EINVAL);
+        TESTS_ASSERT(rec.rcNullPc == -EINVAL);
+        TESTS_ASSERT(rec.rcNoContextPc == -EINVAL);
+        TESTS_ASSERT(rec.rcNoContextSet == -EINVAL);
+        TESTS_ASSERT(rec.rcNoContextReg == -EINVAL);
+#endif
+    }
+
+#if defined(__aarch64__) || defined(__x86_64__)
+    // The callback of the concurrent test: it counts the faults and skips each
+    // load. The counter is shared by the threads, so it is updated atomically.
+    static bool countAndSkip(const sFault& fault, void* context)
+    {
+        volatile uint32* count = static_cast<volatile uint32*>(context);
+        __atomic_add_fetch(count, 1, __ATOMIC_ACQ_REL);
+        return cFaultCatcher::setPc(fault, fault.pc + TEST_LOAD_LENGTH) == 0;
+    }
+#endif
+
+    // Two threads fault repeatedly and at the same time with one callback. The
+    // handler is installed for every thread, so neither thread's fault ends the
+    // process, every register check passes and every fault is counted.
+    void test_concurrentFaults()
+    {
+#if defined(__aarch64__) || defined(__x86_64__)
+        volatile uint32 count = 0;
+        TESTS_ASSERT(cFaultCatcher::install(countAndSkip, (void*)&count) == 0);
+
+        sFaultThread a = { 0, 500 };
+        sFaultThread b = { 0, 500 };
+        pthread_t ta;
+        pthread_t tb;
+        TESTS_ASSERT(pthread_create(&ta, NULL, faultThread, &a) == 0);
+        TESTS_ASSERT(pthread_create(&tb, NULL, faultThread, &b) == 0);
+        TESTS_ASSERT(pthread_join(ta, NULL) == 0);
+        TESTS_ASSERT(pthread_join(tb, NULL) == 0);
+        cFaultCatcher::uninstall();
+
+        TESTS_ASSERT(a.bad == 0);
+        TESTS_ASSERT(b.bad == 0);
+        TESTS_ASSERT(count == 1000);
+#endif
+    }
+
+    // A fault inside the callback ends the process as it did before the handler
+    // was kept for every thread: the child dies by the fault signal and never
+    // reaches its exit.
+    void test_faultInCallbackEndsProcess()
+    {
+        const uint64 pageSize = cVirtualMemory::getPageSize();
+        cVirtualMemory mem(pageSize);
+        mem.protectNoAccess(0, pageSize);
+
+        const pid_t pid = fork();
+        TESTS_ASSERT(pid >= 0);
+        if (pid == 0)
+        {
+            cFaultCatcher::install(faultInside, mem.getBase());
+            storeByte(mem.getBase());
+            _exit(3);
+        }
+        int status = 0;
+        TESTS_ASSERT(waitpid(pid, &status, 0) == pid);
+        TESTS_ASSERT(WIFSIGNALED(status));
+        // A protection failure is SIGSEGV on Linux and SIGBUS on macOS
+        TESTS_ASSERT(WTERMSIG(status) == SIGSEGV || WTERMSIG(status) == SIGBUS);
+    }
+
     virtual void test()
     {
         test_installReturns();
@@ -253,6 +714,10 @@ public:
         test_uninstallRestores();
         test_faultProgramCounter();
         test_repairedFaultsRearm();
+        test_faultRegisters();
+        test_registerErrors();
+        test_concurrentFaults();
+        test_faultInCallbackEndsProcess();
     }
 
     // Return the name of the module
