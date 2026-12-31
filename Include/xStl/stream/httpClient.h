@@ -140,6 +140,11 @@ public:
     void setAcceptLanguage(const cString& value);
 
     /**
+     * @brief Return the Accept-Language value, so a caller can restore it.
+     */
+    const cString& getAcceptLanguage() const { return m_acceptLanguage; }
+
+    /**
      * @brief Replace the Origin request header.
      * @param value Field value without its name, as setCookieHeader() takes it.
      * @throws cException With INVALID_REQUEST for an invalid value.
