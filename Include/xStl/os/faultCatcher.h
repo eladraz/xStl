@@ -63,8 +63,8 @@
  *    the process as before install(). Threads with an alternate signal stack
  *    (the caller of install(), or any thread after installOnThisThread()) still
  *    reach the callback on a stack overflow. The program counter is read on
- *    Linux x86-64 and arm64 and on macOS x86-64 and arm64; on other CPUs it is
- *    0. The address is reported for SIGSEGV and SIGBUS raised by the hardware
+ *    Linux x86-64, arm64 and riscv64 and on macOS x86-64 and arm64; on other
+ *    CPUs it is 0. The address is reported for SIGSEGV and SIGBUS raised by the hardware
  *    only. Signal numbers in sFault::signo are the host's own numbers. An
  *    access that violates the protection of a mapped page is SIGSEGV on Linux
  *    and SIGBUS on macOS, so code that must treat both alike tests the
@@ -92,6 +92,17 @@
  *    The handler and the context are stored separately, so a fault raised
  *    while install() replaces them may see the new handler with the old context.
  *
+ *    Register access: getPc(), setPc() and getRegister() work on the native
+ *    context record in sFault::context, and only while the callback runs. The
+ *    register numbers are those of the DWARF mapping of each CPU: x86-64 0 to
+ *    16 are rax, rdx, rcx, rbx, rsi, rdi, rbp, rsp, r8 to r15 and rip (16);
+ *    arm64 0 to 30 are x0 to x30 and 31 is sp; riscv64 0 to 31 are x0 to x31,
+ *    and x0 always reads 0. The program counter has no number on arm64 and
+ *    riscv64: it is read and set with getPc() and setPc(). Unix on x86-64 and
+ *    arm64 (Linux and macOS) and on riscv64 (Linux), and Windows on x86-64 and
+ *    arm64, support them; other platforms return -ENOSYS, including 32-bit
+ *    x86 and 32-bit ARM.
+ *
  * @author Elad Raz
  */
 #include "xStl/types.h"
@@ -118,6 +129,9 @@ struct sFault
     uint64 pc;      ///< The faulting program counter, or 0 when unknown.
     uint64 address; ///< The faulting data address, or 0 if none.
     uint32 code;    ///< si_code on Unix; the NTSTATUS exception code on Windows.
+    void* context;  ///< The host's native context record: ucontext_t* on Unix,
+                    ///< CONTEXT* on Windows. Valid only during the callback. Read
+                    ///< it with getPc() and getRegister(), change it with setPc().
 };
 
 /**
@@ -170,6 +184,59 @@ public:
      *    without install() does nothing.
      */
     static void uninstall();
+
+    /**
+     * @brief Read the program counter from the context of a fault.
+     *
+     * @details Supported on Linux and macOS x86-64 and arm64 and on Linux
+     *    riscv64, and on Windows x86-64 and arm64. Elsewhere (32-bit x86 and
+     *    ARM, for example) it returns -ENOSYS.
+     *
+     * @param fault A fault passed to the callback, with its context.
+     * @param pc Receives the program counter as it is in the context now.
+     *
+     * @return 0, -EINVAL for a NULL pc or a fault without a context, or
+     *    -ENOSYS on a platform without register access.
+     */
+    static int32 getPc(const sFault& fault, uint64* pc);
+
+    /**
+     * @brief Set the program counter in the context of a fault. The fault
+     *    resumes at pc when the callback returns true.
+     *
+     * @details Supported on the CPUs and systems of getPc(): Linux and macOS
+     *    x86-64 and arm64, Linux riscv64, and Windows x86-64 and arm64.
+     *    Elsewhere it returns -ENOSYS.
+     *
+     * @param fault A fault passed to the callback, with its context.
+     * @param pc The new program counter. The caller owns its meaning.
+     *
+     * @return 0, -EINVAL for a fault without a context, or -ENOSYS on a
+     *    platform without register access.
+     */
+    static int32 setPc(const sFault& fault, uint64 pc);
+
+    /**
+     * @brief Read a general register of the machine from the context of a
+     *    fault. The numbers are described in the file comment.
+     *
+     * @details Supported on the CPUs and systems of getPc(): Linux and macOS
+     *    x86-64 and arm64, Linux riscv64, and Windows x86-64 and arm64.
+     *    Elsewhere it returns -ENOSYS. On riscv64 the numbers 0 to 31 are x0
+     *    to x31 and x0 reads 0; on x86-64 the numbers are 0 to 16; on arm64
+     *    they are 0 to 31. The program counter is not a register number on
+     *    arm64 and riscv64: use getPc().
+     *
+     * @param fault A fault passed to the callback, with its context.
+     * @param n The register number, 0 to 16 on x86-64, 0 to 31 on arm64 and
+     *    0 to 31 on riscv64.
+     * @param value Receives the register.
+     *
+     * @return 0, -EINVAL for a NULL value, a fault without a context or a
+     *    number the CPU does not have, or -ENOSYS on a platform without
+     *    register access.
+     */
+    static int32 getRegister(const sFault& fault, uint32 n, uint64* value);
 };
 
 /** @} */
