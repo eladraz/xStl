@@ -282,13 +282,21 @@ void cVirtualMemory::flushInstructionCache(const void* start, uint64 length)
 {
 #if defined(__APPLE__)
     sys_icache_invalidate((void*)start, (size_t)length);
-#elif defined(__riscv) && defined(__linux__) && defined(SYS_riscv_flush_icache)
+#elif defined(__riscv) && defined(__linux__)
+#if !defined(SYS_riscv_flush_icache)
+#error "riscv needs SYS_riscv_flush_icache to flush the instruction caches"
+#endif
     // Flags 0 flush the instruction cache of every hart: the kernel flushes
     // the harts that run this address space now and the other harts when they
     // next run it. A fence.i on the writing hart alone leaves them stale. The
     // system call is used directly: the compiler builtin is a no-op with
     // clang and libgcc, and musl does not declare __riscv_flush_icache.
-    syscall(SYS_riscv_flush_icache, (long)start, (long)((const char*)start + length), 0L);
+    if (syscall(SYS_riscv_flush_icache, (long)start,
+                (long)((const char*)start + length), 0L) != 0)
+    {
+        cString msg = cOS::getLastErrorString();
+        XSTL_THROW(cException, msg.getBuffer());
+    }
 #elif defined(__GNUC__) && (defined(__aarch64__) || defined(__arm__))
     __builtin___clear_cache((char*)start, (char*)start + length);
 #else
