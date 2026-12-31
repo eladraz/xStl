@@ -650,7 +650,7 @@ public:
 #endif
     }
 
-#if defined(__aarch64__) || defined(__x86_64__)
+#if defined(TEST_REGISTERS)
     // The callback of the concurrent test: it counts the faults and skips each
     // load. The counter is shared by the threads, so it is updated atomically.
     static bool countAndSkip(const sFault& fault, void* context)
@@ -666,7 +666,7 @@ public:
     // process, every register check passes and every fault is counted.
     void test_concurrentFaults()
     {
-#if defined(__aarch64__) || defined(__x86_64__)
+#if defined(TEST_REGISTERS)
         volatile uint32 count = 0;
         TESTS_ASSERT(cFaultCatcher::install(countAndSkip, (void*)&count) == 0);
 
