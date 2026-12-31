@@ -95,8 +95,8 @@
     // TODO!
     #define XSTL_LITTLE_ENDIAN
     #include <windows.h>
-#elif defined _M_X64
-    // Windows 64 bit version
+#elif defined _M_X64 || defined _M_ARM64
+    // Windows 64 bit version (x64 and ARM64)
     #define XSTL_WINDOWS
     #define XSTL_64BIT
 
@@ -271,16 +271,16 @@ typedef uint8 byte;
  * This parameter is defined so the compiler can recognize the operator
  * parameters.
  *
- * In Windows x64 int is a 32bit value, so uint stays 32bit (pointers use
- * addressNumericValue).
+ * In Windows x64 and ARM64 int is a 32bit value, so uint stays 32bit (pointers
+ * use addressNumericValue).
  */
-#if defined(XSTL_32BIT) || defined(XSTL_16BIT) || defined(_M_X64)
+#if defined(XSTL_32BIT) || defined(XSTL_16BIT) || defined(_M_X64) || defined(_M_ARM64)
     /**
      * @brief The unsigned integer type used for sizes, counts and array
      *    indexes.
      *
-     * A 32 bit `unsigned int` on 32 bit, 16 bit and Windows x64 targets and a
-     * 64 bit integer (`uint64`) on other 64 bit targets.
+     * A 32 bit `unsigned int` on 32 bit, 16 bit and Windows x64 and ARM64
+     * targets and a 64 bit integer (`uint64`) on other 64 bit targets.
      */
     #define uint unsigned int
 #elif defined(XSTL_64BIT)
@@ -309,9 +309,9 @@ typedef uint8 byte;
      *   calculation: addr = offset + segment * 0x10)
      */
     typedef uint32 addressNumericValue;
-#elif defined(_M_X64)
+#elif defined(_M_X64) || defined(_M_ARM64)
     /**
-     * @brief Windows x64 keeps uint as 32 bit, but pointers are 64 bit
+     * @brief Windows x64 and ARM64 keep uint as 32 bit, but pointers are 64 bit
      */
     typedef uint64 addressNumericValue;
 #else

@@ -131,6 +131,18 @@ if (WIN32)
 	target_link_libraries(xstl_tests ws2_32 synchronization)
 endif()
 
+# The fault catcher register probes are assembly on Windows x64 and ARM64 (Win32
+# has none): ml64 for x64, armasm64 for ARM64, as in xStlTests.vcxproj for x64
+if(MSVC)
+	if(CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "ARM64")
+		enable_language(ASM_MARMASM)
+		target_sources(xstl_tests PRIVATE faultCatcherArm64.asm)
+	elseif(CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
+		enable_language(ASM_MASM)
+		target_sources(xstl_tests PRIVATE faultCatcherX64.asm)
+	endif()
+endif()
+
 
 if (UNIX)
 	add_definitions(-DLINUX)
