@@ -12,6 +12,14 @@ AC_PROG_CXX
 AC_PROG_LIBTOOL
 AC_HEADER_STDC
 
+AM_CONDITIONAL(CLIPBOARD_MAC, test x`uname -s` = xDarwin)
+if test x`uname -s` != xDarwin && test -z "$OBJCXX"; then
+    # Automake emits ObjC++ dependency conditionals even when the .mm source
+    # is excluded. Use the regular C++ compiler for configure probes off macOS.
+    OBJCXX="$CXX -x c++"
+fi
+AC_PROG_OBJCXX
+
 AC_CHECK_HEADERS([sys/types.h sys/stat.h stdio.h stdlib.h string.h stdlib.h errno.h])
 AC_CHECK_LIB([pthread], [pthread_mutex_init], [], [
  		echo "pthread library is missing. pthread is required for this program"
@@ -72,6 +80,7 @@ int main() { return 0; }]])],
 	[AC_MSG_RESULT([no]); CXX11_FLAG="-std=c++11"])
 AC_LANG_POP([C++])
 CXXFLAGS="$CXXFLAGS $CXX11_FLAG"
+OBJCXXFLAGS="$OBJCXXFLAGS $CXX11_FLAG"
 
 CFLAGS_XSTL_COMMON="-Wall -fPIC -DLINUX -Wno-write-strings"
 if test x$enable_tls = xyes; then
@@ -94,4 +103,3 @@ AC_OUTPUT([Makefile
            Source/xStl/utils/Makefile
            tests/Makefile
         ])
-

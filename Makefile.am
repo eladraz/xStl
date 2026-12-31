@@ -18,3 +18,4 @@ endif
 
 DIST_SUBDIRS = ${SUBDIRS}
 
+EXTRA_DIST = Include/xStl/os/clipboard.h

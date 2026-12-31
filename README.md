@@ -122,6 +122,18 @@ limits. Linux limits address space and Windows limits process commit.
 Zero leaves the corresponding resource limit unset.
 Enable `XSTL_CHILD_PROCESS_TESTS` for worker integration tests.
 
+### Clipboard text
+
+`cClipboard` in `xStl/os/clipboard.h` copies UTF-8 byte arrays up to 16 MiB.
+Omit the trailing NUL. `getText()` returns false and clears its output if
+there is no text. Empty text is a successful read with zero bytes.
+
+Windows uses the system clipboard and macOS uses AppKit. On other Unix
+systems, including Linux, the clipboard is **local to the process**. It
+cannot exchange text with other applications. GWS uses its own X11
+selection protocol for desktop copy and paste. CMake builds the service
+by default. Set `-DXSTL_CLIPBOARD=OFF` to omit it.
+
 ### Optional TLS and HTTP client
 
 The default build excludes the certificate store, TLS streams and HTTP
