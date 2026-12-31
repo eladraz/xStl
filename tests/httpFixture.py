@@ -85,7 +85,7 @@ class Handler(socketserver.StreamRequestHandler):
         if path in ("/wire-get?a=1", "/wire-post"):
             # The exact bytes which callers of get() and post() have always sent.
             host = b"Host: localhost:" + str(self.server.server_address[1]).encode() + b"\r\n"
-            tail = b"Accept-Encoding: gzip, deflate\r\nConnection: close\r\n\r\n"
+            tail = b"Accept-Encoding: gzip, deflate\r\nConnection: keep-alive\r\n\r\n"
             if path == "/wire-get?a=1":
                 expected = (b"GET /wire-get?a=1 HTTP/1.1\r\n" + host +
                             b"User-Agent: Chevron/1.0\r\n" +

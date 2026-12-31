@@ -187,8 +187,10 @@ static int extendedTest(cHttpClient& client, bool secure, const cString& host, u
         client.get(secure, literal, port, "/no-extra", result);
         if (result.code != cNetworkOperation::SUCCESS || result.status != 204 || quota.asked != 1)
             return 64;
+        // Asked again. The server may or may not have closed the first
+        // connection by now, so the number of questions varies.
         client.get(secure, literal, port, "/must-not-arrive", result);
-        if (result.code != cNetworkOperation::REFUSED || result.status || quota.asked != 2)
+        if (result.code != cNetworkOperation::REFUSED || result.status || quota.asked < 2)
             return 65;
         client.setAddressFilter(NULL);
     }

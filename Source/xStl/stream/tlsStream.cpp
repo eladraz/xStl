@@ -269,6 +269,23 @@ uint cTlsStream::write(const void* buffer, uint size)
     }
 }
 
+bool cTlsStream::isIdle()
+{
+    if (!m_state.getPointer() || !m_state->active || m_state->eos || SSL_has_pending(m_state->ssl))
+        return false;
+    // One nonblocking look. It consumes records which carry no data, such as
+    // a late session ticket, and finds a closed or a broken connection.
+    ERR_clear_error();
+    uint8 byte;
+    const int result = SSL_peek(m_state->ssl, &byte, 1);
+    if (result > 0) return false;
+    const int error = SSL_get_error(m_state->ssl, result);
+    ERR_clear_error();
+    // close_notify may not follow a fatal error.
+    if (error == SSL_ERROR_SYSCALL || error == SSL_ERROR_SSL) m_state->active = false;
+    return error == SSL_ERROR_WANT_READ;
+}
+
 bool cTlsStream::isEOS() { return !m_state.getPointer() || m_state->eos; }
 uint cTlsStream::getPointer() const { XSTL_THROW(cException, EXCEPTION_SEEK_ERROR); }
 uint cTlsStream::length() const { XSTL_THROW(cException, EXCEPTION_SEEK_ERROR); }

@@ -127,7 +127,8 @@ void cNetworkOperation::wait(cSocketStream& socket, bool writing)
 }
 
 cUniquePtr<cSocketStream> cNetworkOperation::connect(const cString& host, uint16 port,
-                                                     cAddressFilter* filter)
+                                                     cAddressFilter* filter,
+                                                     cSocketStream::TcpAddress* peer)
 {
     remaining();
     cSmartPtr<Resolution> result(new Resolution(host, port));
@@ -162,6 +163,7 @@ cUniquePtr<cSocketStream> cNetworkOperation::connect(const cString& host, uint16
         const cSocketStream::TcpAddress& node = result->addresses[i];
         if (filter && !filter->allows(node)) continue;
         attempted = true;
+        if (peer) *peer = node;
         cUniquePtr<cSocketStream> socket(new cSocketStream);
         XSTL_TRY
         {

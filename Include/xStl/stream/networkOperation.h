@@ -148,12 +148,14 @@ public:
      * @param port TCP service port in host byte order.
      * @param filter Optional policy asked about each address before it is
      *    tried. The pointer is used only during this call.
+     * @param peer Optional, receives the address which was connected to.
      * @return Exclusive ownership of a connected nonblocking socket.
      * @throws cException On cancellation, timeout, resolution or connection
      *    failure, or with REFUSED if the filter refused every address.
      */
     cUniquePtr<cSocketStream> connect(const cString& host, uint16 port,
-                                      cAddressFilter* filter = NULL);
+                                      cAddressFilter* filter = NULL,
+                                      cSocketStream::TcpAddress* peer = NULL);
 
 private:
     volatile uint32 m_cancelled;

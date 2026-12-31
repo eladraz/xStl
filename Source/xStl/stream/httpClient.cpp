@@ -40,6 +40,7 @@
 #include "xStl/stream/inflate.h"
 #include "xStl/stream/tlsStream.h"
 #include "xStl/os/os.h"
+#include "xStl/os/atomic.h"
 #include "xStl/data/utf16.h"
 
 namespace
@@ -252,7 +253,7 @@ namespace
             {
                 m_operation.remaining();
                 int64 count = m_socket.receive(data, length);
-                if (count >= 0) return uint(count);
+                if (count >= 0) return (uint)count;
                 m_operation.wait(m_socket, false);
             }
         }
@@ -262,7 +263,7 @@ namespace
             {
                 m_operation.remaining();
                 int64 count = m_socket.send(data, length);
-                if (count >= 0) return uint(count);
+                if (count >= 0) return (uint)count;
                 m_operation.wait(m_socket, true);
             }
         }
@@ -270,6 +271,39 @@ namespace
         cSocketStream& m_socket;
         Net& m_operation;
     };
+
+    /// Connections which all clients keep, against MAX_IDLE_TOTAL.
+    volatile int32 idleConnections = 0;
+
+    uint64 milliseconds()
+    {
+        // Tests can move this clock.
+        return cOS::getTickMilliseconds();
+    }
+
+    /// What one exchange tells about its connection.
+    struct Outcome
+    {
+        Outcome() : received(false), reusable(false) {}
+        bool received; ///< A byte of the response arrived.
+        bool reusable; ///< The response ended where the next one may start.
+    };
+
+    // Whether a Connection field lists "close".
+    bool listsClose(cString value)
+    {
+        value.makeLower();
+        uint start = 0;
+        for (uint i = 0; i <= value.length(); ++i)
+            if (i == value.length() || value[i] == ',')
+            {
+                cString token = value.mid(start, i - start);
+                token.trim();
+                if (token == cString("close")) return true;
+                start = i + 1;
+            }
+        return false;
+    }
 
     /**
      * @brief Parse one HTTP response over either Plain or cTlsStream.
@@ -282,8 +316,9 @@ namespace
     class Reader
     {
     public:
-        Reader(Stream& stream, uint32 limit, Net& operation)
-            : m_stream(stream), m_operation(operation), m_limit(limit), m_start(0), m_end(0), m_metadata(0) {}
+        Reader(Stream& stream, uint32 limit, Net& operation, Outcome& outcome)
+            : m_stream(stream), m_operation(operation), m_outcome(outcome), m_limit(limit),
+              m_start(0), m_end(0), m_metadata(0) {}
 
         // headOnly stops after the headers, as the response to HEAD does.
         void exchange(const cBuffer& message, bool headOnly, cHttpResponse& out)
@@ -297,7 +332,7 @@ namespace
             }
             // Consume informational responses before accepting final
             // headers. A response must have at most one framing method.
-            bool chunked = false, sized = false, encoded = false;
+            bool chunked = false, sized = false, encoded = false, closing = false, current = false;
             cString coding;
             uint32 size = 0;
             for (;;)
@@ -307,6 +342,7 @@ namespace
                     status.left(9) != cString("HTTP/1.0 ")) ||
                     (status.length() > 12 && status[12] != ' '))
                     XSTL_THROW(cException, Net::INVALID_RESPONSE);
+                current = status.left(9) == cString("HTTP/1.1 ");
                 out.status = number(status.mid(9, 3), 10);
                 if (out.status < 100 || out.status == 101 || out.status > 599)
                     XSTL_THROW(cException, Net::INVALID_RESPONSE);
@@ -345,12 +381,20 @@ namespace
                             coding != "deflate")
                             XSTL_THROW(cException, Net::ENCODING);
                     }
+                    else if (key == cString("connection")) closing = closing || listsClose(value);
                     else if (key == cString("location")) out.location = value;
                     else if (key == cString("content-type")) out.contentType = value;
                 }
                 if (out.status >= 200) break;
             }
-            if (headOnly || out.status == 204 || out.status == 205 || out.status == 304) return;
+            // HTTP/1.0 servers close. A 205 response may carry a body which is
+            // not read here, so its connection is closed too.
+            const bool persistent = current && !closing && out.status != 205;
+            if (headOnly || out.status == 204 || out.status == 205 || out.status == 304)
+            {
+                m_outcome.reusable = persistent && m_start == m_end;
+                return;
+            }
             // A zero chunk ends the data. Consume the trailer section
             // through its empty line without adding it to response headers.
             cBuffer wire;
@@ -370,6 +414,8 @@ namespace
             }
             else if (sized) copy(body, size);
             else while (fill()) copy(body, m_end - m_start);
+            // Bytes after the framed body would be taken as the next response.
+            m_outcome.reusable = persistent && (chunked || sized) && m_start == m_end;
             if (compressed)
                 ContentDecoder(wire, m_limit, m_operation).decode(out.body, coding == "gzip");
         }
@@ -380,6 +426,7 @@ namespace
             if (m_start < m_end) return true;
             m_start = 0;
             m_end = m_stream.read(m_buffer, sizeof(m_buffer));
+            if (m_end) m_outcome.received = true;
             return m_end != 0;
         }
 
@@ -420,6 +467,7 @@ namespace
 
         Stream& m_stream;
         Net& m_operation;
+        Outcome& m_outcome;
         uint32 m_limit, m_start, m_end, m_metadata;
         uint8 m_buffer[16384];
     };
@@ -435,6 +483,138 @@ static void setHeaderValue(cString& destination, const cString& value)
         if (value[i] < 32 || value[i] > 126)
             XSTL_THROW(cException, cNetworkOperation::INVALID_REQUEST);
     destination = value;
+}
+
+/**
+ * @brief A socket, its TLS session if any, and what a request must match
+ *    to use them.
+ */
+struct cHttpClient::Connection
+{
+    Connection(bool isSecure, const cString& name, uint16 service, bool withCredentials)
+        : secure(isSecure), credentialed(withCredentials), host(name), port(service),
+          verdict(cCertStore::NOT_CHECKED), since(0), kept(false) {}
+
+    ~Connection() { release(); }
+
+    /// Count this connection among the kept ones, if there is room.
+    bool hold()
+    {
+        if (cAtomic::addFetch(&idleConnections, int32(1)) > int32(MAX_IDLE_TOTAL))
+        {
+            cAtomic::addFetch(&idleConnections, int32(-1));
+            return false;
+        }
+        since = milliseconds();
+        return kept = true;
+    }
+
+    void release()
+    {
+        if (kept) cAtomic::addFetch(&idleConnections, int32(-1));
+        kept = false;
+    }
+
+    /// Open, not expired and silent. A server which closed it, or sent
+    /// something unasked, makes it unusable.
+    bool usable()
+    {
+        if (milliseconds() - since >= MAX_IDLE_MS) return false;
+        XSTL_TRY
+        {
+            if (secure) return tls->isIdle();
+            uint8 byte;
+            return socket->receive(&byte, 1) == cSocketStream::IO_WOULD_BLOCK;
+        }
+        XSTL_CATCH_ALL {}
+        return false;
+    }
+
+    bool secure, credentialed;
+    cString host;
+    uint16 port;
+    cSocketStream::TcpAddress address; ///< Where the socket is connected.
+    cUniquePtr<cSocketStream> socket;  ///< Plain HTTP.
+    cUniquePtr<cTlsStream> tls;        ///< HTTPS; it owns its socket.
+    cCertStore::Verdict verdict;
+    uint64 since; ///< When it was kept.
+    bool kept;    ///< Counted in idleConnections.
+};
+
+cHttpClient::cHttpClient(const cCertStore& store)
+    : m_imageRequest(false), m_filter(NULL), m_store(store) {}
+
+cHttpClient::~cHttpClient() {}
+
+void cHttpClient::closeIdle()
+{
+    for (uint i = 0; i < MAX_IDLE; ++i) m_idle[i].reset();
+}
+
+cUniquePtr<cHttpClient::Connection> cHttpClient::takeIdle(bool secure, const cString& host,
+                                                          uint16 port, bool credentialed)
+{
+    cUniquePtr<Connection> found;
+    for (uint i = 0; i < MAX_IDLE; ++i)
+    {
+        if (!m_idle[i].getPointer()) continue;
+        if (!m_idle[i]->usable())
+        {
+            m_idle[i].reset();
+            continue;
+        }
+        const Connection& idle = *m_idle[i];
+        if (found.getPointer() || idle.secure != secure || idle.port != port ||
+            idle.credentialed != credentialed || !(idle.host == host))
+            continue;
+        // The filter of this request may differ from the one which allowed
+        // the connection.
+        if (m_filter && !m_filter->allows(idle.address))
+        {
+            m_idle[i].reset();
+            continue;
+        }
+        found.reset(m_idle[i].release());
+        found->release();
+    }
+    return found;
+}
+
+void cHttpClient::keepIdle(cUniquePtr<Connection>& connection)
+{
+    uint slot = 0;
+    for (uint i = 0; i < MAX_IDLE; ++i)
+    {
+        if (!m_idle[i].getPointer())
+        {
+            slot = i;
+            break;
+        }
+        if (m_idle[i]->since < m_idle[slot]->since) slot = i;
+    }
+    m_idle[slot].reset();
+    if (connection->hold()) m_idle[slot].reset(connection.release());
+}
+
+cUniquePtr<cHttpClient::Connection> cHttpClient::open(bool secure, const cString& host,
+                                                      uint16 port, bool credentialed,
+                                                      cCertStore::Verdict& verdict)
+{
+    cUniquePtr<Connection> connection(new Connection(secure, host, port, credentialed));
+    cUniquePtr<cSocketStream> socket =
+        m_operation.connect(host, port, m_filter, &connection->address);
+    if (!secure)
+    {
+        connection->socket.reset(socket.release());
+        return connection;
+    }
+    connection->tls.reset(new cTlsStream(static_cast<cUniquePtr<cSocketStream>&&>(socket),
+                                         m_operation));
+    cTlsStream& tls = *connection->tls;
+    XSTL_TRY { tls.handshake(host, m_store, true); }
+    XSTL_CATCH_ALL { verdict = tls.certificateVerdict(); XSTL_RETHROW; }
+    verdict = connection->verdict = tls.certificateVerdict();
+    return connection;
 }
 
 void cHttpClient::setCookieHeader(const cString& value) { setHeaderValue(m_cookieHeader, value); }
@@ -523,7 +703,7 @@ cString cHttpClient::request(const cString& method, bool secure, const cString& 
     result += others;
     if (type.length()) result += cString("\r\nContent-Type: ") + type;
     if (framed) result += cString("\r\nContent-Length: ") + cString(length);
-    result += cString("\r\nAccept-Encoding: gzip, deflate\r\nConnection: close\r\n\r\n");
+    result += cString("\r\nAccept-Encoding: gzip, deflate\r\nConnection: keep-alive\r\n\r\n");
     return result;
 }
 
@@ -612,21 +792,50 @@ void cHttpClient::exchange(const cString& method, bool secure, const cString& ho
         cOS::memcpy(message.getBuffer(), fields.getBuffer(), fields.length());
         if (body.getSize())
             cOS::memcpy(message.getBuffer() + fields.length(), body.getBuffer(), body.getSize());
-        cUniquePtr<cSocketStream> socket = m_operation.connect(host, port, m_filter);
-        if (secure)
+        // A canceled or expired request leaves the kept connections alone.
+        m_operation.remaining();
+        // Only a request which may be sent twice goes over a kept
+        // connection, since the server may close that one at any moment.
+        const bool repeatable = method == cString("GET") || method == cString("HEAD");
+        bool credentialed = m_cookieHeader.length() != 0;
+        for (uint i = 0; i < m_headers.getSize(); ++i)
         {
-            cTlsStream tls(static_cast<cUniquePtr<cSocketStream>&&>(socket), m_operation);
-            XSTL_TRY { tls.handshake(host, m_store, true); }
-            XSTL_CATCH_ALL { verdict = tls.certificateVerdict(); XSTL_RETHROW; }
-            verdict = tls.certificateVerdict();
-            Reader<basicIO>(tls, maxBytes, m_operation)
-                .exchange(message, method == cString("HEAD"), response);
+            cString name = m_headers[i].name;
+            credentialed = credentialed || name.makeLower() == cString("authorization");
         }
-        else
+        cUniquePtr<Connection> connection;
+        if (repeatable) connection = takeIdle(secure, host, port, credentialed);
+        for (;;)
         {
-            Plain plain(*socket, m_operation);
-            Reader<Plain>(plain, maxBytes, m_operation)
-                .exchange(message, method == cString("HEAD"), response);
+            const bool reused = connection.getPointer() != NULL;
+            if (!reused) connection = open(secure, host, port, credentialed, verdict);
+            verdict = connection->verdict;
+            Outcome outcome;
+            XSTL_TRY
+            {
+                if (secure)
+                    Reader<basicIO>(*connection->tls, maxBytes, m_operation, outcome)
+                        .exchange(message, method == cString("HEAD"), response);
+                else
+                {
+                    Plain plain(*connection->socket, m_operation);
+                    Reader<Plain>(plain, maxBytes, m_operation, outcome)
+                        .exchange(message, method == cString("HEAD"), response);
+                }
+            }
+            XSTL_CATCH(cException& ex)
+            {
+                // The server closed a kept connection before it answered.
+                if (!reused || outcome.received || ex.getID() == Net::CANCELLED ||
+                    ex.getID() == Net::TIMEOUT)
+                    XSTL_RETHROW;
+                connection.reset();
+                response = cHttpResponse();
+                verdict = cCertStore::NOT_CHECKED;
+                continue;
+            }
+            if (outcome.reusable) keepIdle(connection);
+            break;
         }
         m_operation.remaining();
         response.certificateVerdict = verdict;
@@ -640,5 +849,7 @@ void cHttpClient::exchange(const cString& method, bool secure, const cString& ho
         uint32 code = ex.getID();
         response.code = code >= Net::CANCELLED && code <= Net::REFUSED ? Net::Error(code) : Net::IO_ERROR;
         response.error = cString(describe(response.code));
+        // Cancellation persists, so no later request can use them.
+        if (response.code == Net::CANCELLED) closeIdle();
     }
 }

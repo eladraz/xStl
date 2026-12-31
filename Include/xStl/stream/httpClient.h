@@ -41,8 +41,9 @@
  * @file httpClient.h
  * @brief Single-hop HTTP and HTTPS requests.
  *
- * @details Build with XSTL_TLS for both plain HTTP and HTTPS. Each call
- *    opens one connection. Redirect handling belongs to the caller.
+ * @details Build with XSTL_TLS for both plain HTTP and HTTPS. A client keeps
+ *    connections for its own later requests. Redirect handling belongs to
+ *    the caller.
  *
  * @author Elad Raz
  */
@@ -94,6 +95,17 @@ struct cHttpHeader
  * coding (identity, gzip or zlib-wrapped deflate). Invalid or unsupported
  * codings yield ENCODING. Original headers describe the encoded body.
  *
+ * A connection stays open after a response whose end is certain: a fully
+ * read Content-Length or chunked body, or a response without a body (HEAD,
+ * 204 and 304), from an HTTP/1.1 server which did not send "Connection:
+ * close" and nothing after the response. Only GET and HEAD go over a kept
+ * connection, and only to the same scheme, host and port. Requests with a
+ * Cookie or Authorization field and requests without one use separate
+ * connections. The address filter in force is asked about the address of a
+ * kept connection before each use. A GET or HEAD whose kept connection
+ * fails before any byte of the response arrives is sent once more on a new
+ * connection.
+ *
  * The client retains request preferences across calls. Before following
  * a redirect, clear or replace headers that should stay with the previous
  * origin. Use a separate client for concurrent requests.
@@ -107,13 +119,29 @@ public:
     static const uint32 MAX_HEADER_BYTES = 16384;
     /// Largest request body.
     static const uint32 MAX_BODY = 16 * 1024 * 1024;
+    /// Most connections which one client keeps between requests.
+    static const uint32 MAX_IDLE = 2;
+    /// Longest time in milliseconds for which a kept connection is used again.
+    static const uint32 MAX_IDLE_MS = 10000;
+    /// Most connections which all clients of the process keep together.
+    static const uint32 MAX_IDLE_TOTAL = 64;
 
     /**
      * @brief Create a client with no custom headers and the default text preference.
      * @param store Trust policy copied for subsequent HTTPS connections.
      */
-    explicit cHttpClient(const cCertStore& store = cCertStore()) :
-        m_imageRequest(false), m_filter(NULL), m_store(store) {}
+    explicit cHttpClient(const cCertStore& store = cCertStore());
+
+    /**
+     * @brief Close the kept connections.
+     */
+    ~cHttpClient();
+
+    /**
+     * @brief Close the kept connections now. Call it from the thread which
+     *    owns the client, never during a request.
+     */
+    void closeIdle();
 
     /**
      * @brief Cancel the active request and wake its socket wait.
@@ -256,6 +284,23 @@ public:
               cHttpResponse& response, uint32 timeoutMs = 15000, uint32 maxBytes = 4194304);
 
 private:
+    /// One open connection, in use or kept.
+    struct Connection;
+
+    cHttpClient(const cHttpClient&);
+    cHttpClient& operator=(const cHttpClient&);
+
+    /// Remove and return a usable kept connection, or an empty pointer.
+    cUniquePtr<Connection> takeIdle(bool secure, const cString& host, uint16 port,
+                                    bool credentialed);
+
+    /// Keep a connection for a later request, or close it.
+    void keepIdle(cUniquePtr<Connection>& connection);
+
+    /// Connect, and negotiate TLS. verdict is set even if the handshake fails.
+    cUniquePtr<Connection> open(bool secure, const cString& host, uint16 port,
+                                bool credentialed, cCertStore::Verdict& verdict);
+
     /// Build the request line and fields.
     cString request(const cString& method, bool secure, const cString& host, uint16 port,
                     const cString& target, const cString& contentType, uint32 length) const;
@@ -271,6 +316,8 @@ private:
     cAddressFilter* m_filter;
     cCertStore m_store;
     cNetworkOperation m_operation;
+    /// Streams in here use m_operation, so they are declared after it.
+    cUniquePtr<Connection> m_idle[MAX_IDLE];
 };
 
 #endif // XSTL_TLS

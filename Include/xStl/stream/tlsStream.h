@@ -95,6 +95,14 @@ public:
     void close();
 
     /**
+     * @brief Test, without waiting, that an open connection has nothing to read.
+     *
+     * False after the handshake failed, when the peer closed or reset the
+     * connection, and when it sent data which nobody has read.
+     */
+    bool isIdle();
+
+    /**
      * @brief Read the peer verification result, including after a failed handshake.
      * @return The last verdict, or cCertStore::NOT_CHECKED before verification
      *    or after close().
