@@ -31,7 +31,7 @@
 
 /**
  * @file httpClient.cpp
- * @brief Bounded, single-hop HTTP/1.1 GET and form POST.
+ * @brief Bounded, single-hop HTTP/1.1 requests.
  * @author Elad Raz
  */
 
@@ -61,6 +61,7 @@ namespace
         case Net::INVALID_RESPONSE: return "Invalid HTTP response";
         case Net::TOO_LARGE: return "Response exceeds size limit";
         case Net::ENCODING: return "Unsupported or invalid HTTP encoding";
+        case Net::REFUSED: return "Server address refused";
         default: return "Network I/O failed";
         }
     }
@@ -186,49 +187,35 @@ namespace
         Net& m_operation;
     };
 
-    // Validate the authority and origin-form target before constructing
-    // the request line. IPv6 literals need brackets only in the Host field.
-    cString request(bool secure, const cString& host, uint16 port, const cString& target,
-                    const cString& cookie, const cString& language, bool image, const cString* body)
+    // RFC 9110 token characters, which field names and media types use.
+    bool isTokenChar(character ch)
     {
-        if (!host.length() || host.length() > 253 || !port || !target.length() ||
-            target.length() > 65536 || target[0] != '/')
-            XSTL_THROW(cException, Net::INVALID_REQUEST);
-        bool ipv6 = false;
-        for (uint i = 0; i < host.length(); ++i)
-        {
-            character ch = host[i];
-            if (ch == ':') ipv6 = true;
-            else if (!(ch == '.' || ch == '-' || (ch >= 'a' && ch <= 'z') ||
-                       (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')))
-                XSTL_THROW(cException, Net::INVALID_REQUEST);
-        }
-        for (uint i = 0; i < target.length(); ++i)
-            if (target[i] <= 32 || target[i] > 126 || target[i] == '#' || target[i] == '\\')
-                XSTL_THROW(cException, Net::INVALID_REQUEST);
-        cString authority = ipv6 ? cString("[") + host + cString("]") : host;
-        if (port != (secure ? 443 : 80)) authority += cString(":") + cString(uint32(port));
-        if (body)
-        {
-            if (body->length() > 1048576) XSTL_THROW(cException, Net::INVALID_REQUEST);
-            for (uint i = 0; i < body->length(); ++i)
-                if ((*body)[i] <= 32 || (*body)[i] > 126)
-                    XSTL_THROW(cException, Net::INVALID_REQUEST);
-        }
-        cString result = cString(body ? "POST " : "GET ") + target + cString(" HTTP/1.1\r\nHost: ") + authority +
-            cString("\r\nUser-Agent: Chevron/1.0\r\nAccept: ");
-        result += image ? cString("image/*,*/*;q=0.8") :
-                          cString("text/html,text/plain,*/*;q=0.5");
-        if (cookie.length()) result += cString("\r\nCookie: ") + cookie;
-        if (language.length()) result += cString("\r\nAccept-Language: ") + language;
-        if (body)
-        {
-            result += cString("\r\nContent-Type: application/x-www-form-urlencoded");
-            result += cString("\r\nContent-Length: ") + cString(uint32(body->length()));
-        }
-        result += cString("\r\nAccept-Encoding: gzip, deflate\r\nConnection: close\r\n\r\n");
-        if (body) result += *body;
-        return result;
+        if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9'))
+            return true;
+        for (const char* other = "!#$%&'*+-.^_`|~"; *other; ++other)
+            if (ch == character(*other)) return true;
+        return false;
+    }
+
+    // type "/" subtype, then optional parameters after a semicolon.
+    bool isMediaType(const cString& value)
+    {
+        uint i = 0;
+        while (i < value.length() && isTokenChar(value[i])) ++i;
+        if (!i || i == value.length() || value[i] != '/') return false;
+        const uint subtype = ++i;
+        while (i < value.length() && isTokenChar(value[i])) ++i;
+        if (i == subtype) return false;
+        while (i < value.length() && (value[i] == ' ' || value[i] == '\t')) ++i;
+        return i == value.length() || value[i] == ';';
+    }
+
+    // CR, LF, NUL and the other controls would change the request framing.
+    bool isFieldValue(const cString& value)
+    {
+        for (uint i = 0; i < value.length(); ++i)
+            if ((value[i] < 32 && value[i] != '\t') || value[i] > 126) return false;
+        return true;
     }
 
     uint32 number(const cString& text, uint base)
@@ -298,13 +285,13 @@ namespace
         Reader(Stream& stream, uint32 limit, Net& operation)
             : m_stream(stream), m_operation(operation), m_limit(limit), m_start(0), m_end(0), m_metadata(0) {}
 
-        void exchange(const cString& message, cHttpResponse& out)
+        // headOnly stops after the headers, as the response to HEAD does.
+        void exchange(const cBuffer& message, bool headOnly, cHttpResponse& out)
         {
-            const cNString bytes = cUtf16::toUtf8(message);
             uint sent = 0;
-            while (sent < bytes.length())
+            while (sent < message.getSize())
             {
-                uint count = m_stream.write(bytes.getBuffer() + sent, bytes.length() - sent);
+                uint count = m_stream.write(message.getBuffer() + sent, message.getSize() - sent);
                 if (!count) XSTL_THROW(cException, Net::IO_ERROR);
                 sent += count;
             }
@@ -354,7 +341,8 @@ namespace
                         if (encoded) XSTL_THROW(cException, Net::ENCODING);
                         encoded = true;
                         coding = value.makeLower();
-                        if (coding != "identity" && coding != "gzip" && coding != "deflate")
+                        if (!headOnly && coding != "identity" && coding != "gzip" &&
+                            coding != "deflate")
                             XSTL_THROW(cException, Net::ENCODING);
                     }
                     else if (key == cString("location")) out.location = value;
@@ -362,7 +350,7 @@ namespace
                 }
                 if (out.status >= 200) break;
             }
-            if (out.status == 204 || out.status == 205 || out.status == 304) return;
+            if (headOnly || out.status == 204 || out.status == 205 || out.status == 304) return;
             // A zero chunk ends the data. Consume the trailer section
             // through its empty line without adding it to response headers.
             cBuffer wire;
@@ -451,42 +439,194 @@ static void setHeaderValue(cString& destination, const cString& value)
 
 void cHttpClient::setCookieHeader(const cString& value) { setHeaderValue(m_cookieHeader, value); }
 void cHttpClient::setAcceptLanguage(const cString& value) { setHeaderValue(m_acceptLanguage, value); }
+void cHttpClient::setOriginHeader(const cString& value) { setHeaderValue(m_origin, value); }
+void cHttpClient::setReferrerHeader(const cString& value) { setHeaderValue(m_referrer, value); }
+
+void cHttpClient::setHeaders(const cArray<cHttpHeader>& headers)
+{
+    static const char* const owned[] = {
+        "host", "user-agent", "cookie", "accept-language", "accept-encoding", "connection",
+        "content-length", "transfer-encoding", "origin", "referer"};
+    m_headers.changeSize(0);
+    if (headers.getSize() > MAX_HEADERS) XSTL_THROW(cException, Net::INVALID_REQUEST);
+    cArray<cString> names(headers.getSize());
+    uint32 total = 0;
+    for (uint i = 0; i < headers.getSize(); ++i)
+    {
+        const cHttpHeader& header = headers[i];
+        const uint32 nameSize = header.name.length(), valueSize = header.value.length();
+        if (!nameSize || nameSize > MAX_HEADER_BYTES - total ||
+            valueSize > MAX_HEADER_BYTES - total - nameSize || !isFieldValue(header.value))
+            XSTL_THROW(cException, Net::INVALID_REQUEST);
+        total += nameSize + valueSize;
+        for (uint j = 0; j < nameSize; ++j)
+            if (!isTokenChar(header.name[j])) XSTL_THROW(cException, Net::INVALID_REQUEST);
+        names[i] = header.name;
+        names[i].makeLower();
+        for (uint j = 0; j < sizeof(owned) / sizeof(owned[0]); ++j)
+            if (names[i] == cString(owned[j])) XSTL_THROW(cException, Net::INVALID_REQUEST);
+        for (uint j = 0; j < i; ++j)
+            if (names[i] == names[j]) XSTL_THROW(cException, Net::INVALID_REQUEST);
+        if (names[i] == cString("content-type") && !isMediaType(header.value))
+            XSTL_THROW(cException, Net::INVALID_REQUEST);
+    }
+    m_headers = headers;
+}
+
+// Validate the authority and origin-form target before constructing the
+// request line. IPv6 literals need brackets only in the Host field.
+cString cHttpClient::request(const cString& method, bool secure, const cString& host, uint16 port,
+                             const cString& target, const cString& contentType,
+                             uint32 length) const
+{
+    if (!host.length() || host.length() > 253 || !port || !target.length() ||
+        target.length() > 65536 || target[0] != '/')
+        XSTL_THROW(cException, Net::INVALID_REQUEST);
+    bool ipv6 = false;
+    for (uint i = 0; i < host.length(); ++i)
+    {
+        character ch = host[i];
+        if (ch == ':') ipv6 = true;
+        else if (!(ch == '.' || ch == '-' || (ch >= 'a' && ch <= 'z') ||
+                   (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')))
+            XSTL_THROW(cException, Net::INVALID_REQUEST);
+    }
+    for (uint i = 0; i < target.length(); ++i)
+        if (target[i] <= 32 || target[i] > 126 || target[i] == '#' || target[i] == '\\')
+            XSTL_THROW(cException, Net::INVALID_REQUEST);
+    cString authority = ipv6 ? cString("[") + host + cString("]") : host;
+    if (port != (secure ? 443 : 80)) authority += cString(":") + cString(uint32(port));
+
+    // The caller's Accept and Content-Type take the place of the defaults.
+    cString accept = m_imageRequest ? cString("image/*,*/*;q=0.8") :
+                                      cString("text/html,text/plain,*/*;q=0.5");
+    cString type = contentType, others;
+    for (uint i = 0; i < m_headers.getSize(); ++i)
+    {
+        cString name = m_headers[i].name;
+        name.makeLower();
+        if (name == cString("accept")) accept = m_headers[i].value;
+        else if (name == cString("content-type")) type = m_headers[i].value;
+        else others += cString("\r\n") + m_headers[i].name + cString(": ") + m_headers[i].value;
+    }
+
+    // These carry a length even when it is zero.
+    const bool framed = length || method == cString("POST") || method == cString("PUT") ||
+                        method == cString("PATCH");
+    cString result = method + cString(" ") +
+        target + cString(" HTTP/1.1\r\nHost: ") + authority +
+        cString("\r\nUser-Agent: Chevron/1.0\r\nAccept: ") + accept;
+    if (m_cookieHeader.length()) result += cString("\r\nCookie: ") + m_cookieHeader;
+    if (m_acceptLanguage.length()) result += cString("\r\nAccept-Language: ") + m_acceptLanguage;
+    if (m_origin.length()) result += cString("\r\nOrigin: ") + m_origin;
+    if (m_referrer.length()) result += cString("\r\nReferer: ") + m_referrer;
+    result += others;
+    if (type.length()) result += cString("\r\nContent-Type: ") + type;
+    if (framed) result += cString("\r\nContent-Length: ") + cString(length);
+    result += cString("\r\nAccept-Encoding: gzip, deflate\r\nConnection: close\r\n\r\n");
+    return result;
+}
 
 void cHttpClient::get(bool secure, const cString& host, uint16 port, const cString& target,
                       cHttpResponse& response, uint32 timeoutMs, uint32 maxBytes)
 {
-    exchange(secure, host, port, target, NULL, response, timeoutMs, maxBytes);
+    exchange(cString("GET"), secure, host, port, target, cBuffer(), cString(), response, timeoutMs,
+             maxBytes);
+}
+
+void cHttpClient::head(bool secure, const cString& host, uint16 port, const cString& target,
+                       cHttpResponse& response, uint32 timeoutMs)
+{
+    exchange(cString("HEAD"), secure, host, port, target, cBuffer(), cString(), response, timeoutMs, 0);
 }
 
 void cHttpClient::post(bool secure, const cString& host, uint16 port, const cString& target,
                        const cString& body, cHttpResponse& response, uint32 timeoutMs, uint32 maxBytes)
 {
-    exchange(secure, host, port, target, &body, response, timeoutMs, maxBytes);
+    response = cHttpResponse();
+    bool encoded = body.length() <= MAX_BODY;
+    for (uint i = 0; encoded && i < body.length(); ++i)
+        encoded = body[i] > 32 && body[i] <= 126;
+    if (!encoded)
+    {
+        response.code = Net::INVALID_REQUEST;
+        response.error = cString(describe(response.code));
+        return;
+    }
+    cBuffer bytes(body.length());
+    for (uint i = 0; i < body.length(); ++i)
+        bytes[i] = uint8(body[i]);
+    exchange(cString("POST"), secure, host, port, target, bytes,
+             cString("application/x-www-form-urlencoded"), response, timeoutMs, maxBytes);
 }
 
-void cHttpClient::exchange(bool secure, const cString& host, uint16 port, const cString& target,
-                           const cString* body, cHttpResponse& response, uint32 timeoutMs, uint32 maxBytes)
+void cHttpClient::postData(bool secure, const cString& host, uint16 port, const cString& target,
+                           const cBuffer& body, const cString& contentType,
+                           cHttpResponse& response, uint32 timeoutMs, uint32 maxBytes)
+{
+    response = cHttpResponse();
+    if (body.getSize() > MAX_BODY || contentType.length() > 8192 || !isFieldValue(contentType) ||
+        (contentType.length() && !isMediaType(contentType)))
+    {
+        response.code = Net::INVALID_REQUEST;
+        response.error = cString(describe(response.code));
+        return;
+    }
+    exchange(cString("POST"), secure, host, port, target, body, contentType, response, timeoutMs,
+             maxBytes);
+}
+
+void cHttpClient::send(const cString& method, bool secure, const cString& host, uint16 port,
+                       const cString& target, const cBuffer& body, const cString& contentType,
+                       cHttpResponse& response, uint32 timeoutMs, uint32 maxBytes)
+{
+    response = cHttpResponse();
+    cString name = method;
+    name.makeLower();
+    bool valid = method.length() && method.length() <= 32 && name != cString("connect") &&
+                 name != cString("trace") && name != cString("track");
+    for (uint i = 0; valid && i < method.length(); ++i) valid = isTokenChar(method[i]);
+    if (!valid || body.getSize() > MAX_BODY || contentType.length() > 8192 ||
+        !isFieldValue(contentType) || (contentType.length() && !isMediaType(contentType)))
+    {
+        response.code = Net::INVALID_REQUEST;
+        response.error = cString(describe(response.code));
+        return;
+    }
+    exchange(method, secure, host, port, target, body, contentType, response, timeoutMs,
+             maxBytes);
+}
+
+void cHttpClient::exchange(const cString& method, bool secure, const cString& host, uint16 port,
+                           const cString& target, const cBuffer& body, const cString& contentType,
+                           cHttpResponse& response, uint32 timeoutMs, uint32 maxBytes)
 {
     response = cHttpResponse();
     cCertStore::Verdict verdict = cCertStore::NOT_CHECKED;
     m_operation.begin(timeoutMs);
     XSTL_TRY
     {
-        cString message = request(secure, host, port, target, m_cookieHeader, m_acceptLanguage,
-                                  m_imageRequest, body);
-        cUniquePtr<cSocketStream> socket = m_operation.connect(host, port);
+        const cNString fields = cUtf16::toUtf8(request(method, secure, host, port, target,
+                                                       contentType, body.getSize()));
+        cBuffer message(fields.length() + body.getSize());
+        cOS::memcpy(message.getBuffer(), fields.getBuffer(), fields.length());
+        if (body.getSize())
+            cOS::memcpy(message.getBuffer() + fields.length(), body.getBuffer(), body.getSize());
+        cUniquePtr<cSocketStream> socket = m_operation.connect(host, port, m_filter);
         if (secure)
         {
             cTlsStream tls(static_cast<cUniquePtr<cSocketStream>&&>(socket), m_operation);
             XSTL_TRY { tls.handshake(host, m_store, true); }
             XSTL_CATCH_ALL { verdict = tls.certificateVerdict(); XSTL_RETHROW; }
             verdict = tls.certificateVerdict();
-            Reader<basicIO>(tls, maxBytes, m_operation).exchange(message, response);
+            Reader<basicIO>(tls, maxBytes, m_operation)
+                .exchange(message, method == cString("HEAD"), response);
         }
         else
         {
             Plain plain(*socket, m_operation);
-            Reader<Plain>(plain, maxBytes, m_operation).exchange(message, response);
+            Reader<Plain>(plain, maxBytes, m_operation)
+                .exchange(message, method == cString("HEAD"), response);
         }
         m_operation.remaining();
         response.certificateVerdict = verdict;
@@ -498,7 +638,7 @@ void cHttpClient::exchange(bool secure, const cString& host, uint16 port, const 
         response = cHttpResponse();
         response.certificateVerdict = verdict;
         uint32 code = ex.getID();
-        response.code = code >= Net::CANCELLED && code <= Net::IO_ERROR ? Net::Error(code) : Net::IO_ERROR;
+        response.code = code >= Net::CANCELLED && code <= Net::REFUSED ? Net::Error(code) : Net::IO_ERROR;
         response.error = cString(describe(response.code));
     }
 }

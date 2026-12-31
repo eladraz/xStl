@@ -54,6 +54,26 @@
 #include "xStl/data/uniquePtr.h"
 
 /**
+ * @brief Caller policy over resolved addresses.
+ *
+ * connect() shows each address to the filter immediately before it connects
+ * to that same address. No second name lookup separates the decision from
+ * the connection, so a changing DNS answer cannot avoid the filter.
+ */
+class cAddressFilter
+{
+public:
+    virtual ~cAddressFilter() {}
+
+    /**
+     * @brief Decide whether to connect to one endpoint.
+     * @param address Resolved IPv4 or IPv6 endpoint.
+     * @return False to skip the endpoint without contacting it.
+     */
+    virtual bool allows(const cSocketStream::TcpAddress& address) = 0;
+};
+
+/**
  * @brief Coordinate a sequence of nonblocking network operations.
  *
  * Use one instance per active request. Another thread can call cancel()
@@ -80,7 +100,8 @@ public:
         INVALID_RESPONSE, ///< The response syntax or framing was invalid.
         TOO_LARGE, ///< A response limit or numeric range was exceeded.
         ENCODING, ///< The transfer or content encoding is unsupported.
-        IO_ERROR ///< An unclassified I/O failure occurred.
+        IO_ERROR, ///< An unclassified I/O failure occurred.
+        REFUSED ///< The address filter refused every resolved address.
     };
 
 
@@ -125,11 +146,14 @@ public:
      *
      * @param host Host name or unbracketed address without a port.
      * @param port TCP service port in host byte order.
+     * @param filter Optional policy asked about each address before it is
+     *    tried. The pointer is used only during this call.
      * @return Exclusive ownership of a connected nonblocking socket.
      * @throws cException On cancellation, timeout, resolution or connection
-     *    failure.
+     *    failure, or with REFUSED if the filter refused every address.
      */
-    cUniquePtr<cSocketStream> connect(const cString& host, uint16 port);
+    cUniquePtr<cSocketStream> connect(const cString& host, uint16 port,
+                                      cAddressFilter* filter = NULL);
 
 private:
     volatile uint32 m_cancelled;
