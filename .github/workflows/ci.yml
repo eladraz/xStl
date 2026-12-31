@@ -70,6 +70,23 @@ jobs:
           cmake -S . -B build -A x64
           cmake --build build --config Release -j 4
 
+  tls:
+    name: TLS and HTTP client ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v5
+
+      # The other jobs leave XSTL_TLS off, as it needs OpenSSL 3. Both runners
+      # come with its development files.
+      - name: Build library
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DXSTL_TLS=ON
+          cmake --build build --config Release -j 4
+
   autotools:
     name: Autotools ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
