@@ -49,6 +49,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -229,6 +230,15 @@ struct sRouteRecord
     volatile uint32 stop;
     sTarget target;
 };
+
+// Sets its record and exits at once, without waiting for a stop.
+void* exitRoutine(void* arg)
+{
+    sRouteRecord* record = static_cast<sRouteRecord*>(arg);
+    record->target = currentTarget();
+    __atomic_store_n(&record->ready, 1u, __ATOMIC_RELEASE);
+    return NULL;
+}
 
 void* routeRoutine(void* arg)
 {
@@ -570,8 +580,57 @@ public:
         TESTS_ASSERT(waitBits(&pending, TEST_BIT(TEST_SIG_B)));
     }
 
+    // A handle of a thread that has exited but is not joined yet: the call
+    // returns 0 or -ESRCH, as the header says the result is platform dependent.
+    // The thread is joined afterwards, so the handle is not used after the join.
+    void test_sendToExitedUnjoinedThread()
+    {
+        sRouteRecord a;
+        memset(&a, 0, sizeof(a));
+        cThread threadA;
+        TESTS_ASSERT(threadA.tryExecute(exitRoutine, &a) == 0);
+        TESTS_ASSERT(waitFlag(&a.ready));
+        sleepMs(20);
+
+        installOk(TEST_SIG_A, 0);
+        const uint64 handle = (uint64)(uintptr_t)a.target.handle;
+        const int32 rc = cPosixSignals::sendToThreadHandle(handle, TEST_SIG_A);
+        TESTS_ASSERT(rc == 0 || rc == -ESRCH);
+        threadA.wait();
+    }
+
+    // sendToThreadHandle reaches the thread its handle names: only that
+    // thread's bit is set. Signal 0 checks that the thread is alive, and a
+    // number the platform does not have is refused.
+    void test_sendToThreadHandle()
+    {
+        sRouteRecord a;
+        memset(&a, 0, sizeof(a));
+        cThread threadA;
+        startAndWait(threadA, routeRoutine, &a, &a.ready);
+
+        sRegisterGuard registerGuard;
+        volatile uint64 mainPending = 0;
+        TESTS_ASSERT(cPosixSignals::registerPendingWord(&mainPending) == 0);
+        installOk(TEST_SIG_A, 0);
+
+        const uint64 handle = (uint64)(uintptr_t)a.target.handle;
+        TESTS_ASSERT(cPosixSignals::sendToThreadHandle(handle, 0) == 0);
+        TESTS_ASSERT(cPosixSignals::sendToThreadHandle(handle, 65) == -EINVAL);
+        TESTS_ASSERT(cPosixSignals::sendToThreadHandle(handle, TEST_SIG_A) == 0);
+        TESTS_ASSERT(waitBits(&a.pending, TEST_BIT(TEST_SIG_A)));
+        sleepMs(20);
+        TESTS_ASSERT(a.pending == TEST_BIT(TEST_SIG_A));
+        TESTS_ASSERT(mainPending == 0);
+
+        __atomic_store_n(&a.stop, 1u, __ATOMIC_RELEASE);
+        threadA.wait();
+    }
+
     virtual void test()
     {
+        test_sendToThreadHandle();
+        test_sendToExitedUnjoinedThread();
         test_wordOfReceivingThread();
         test_coalescing();
         test_siginfoRecord();
