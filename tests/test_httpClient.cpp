@@ -47,6 +47,152 @@ static void* cancelLater(void* context)
     return NULL;
 }
 
+// Allows a set number of addresses, then refuses the rest.
+class Quota : public cAddressFilter
+{
+public:
+    explicit Quota(uint allowed) : left(allowed), asked(0) {}
+    virtual bool allows(const cSocketStream::TcpAddress& address)
+    {
+        ++asked;
+        if (!address.length || !left)
+            return false;
+        --left;
+        return true;
+    }
+    uint left, asked;
+};
+
+static bool refusesHeaders(cHttpClient& client, const cArray<cHttpHeader>& headers)
+{
+    XSTL_TRY
+    {
+        client.setHeaders(headers);
+    }
+    XSTL_CATCH(cException& ex)
+    {
+        return ex.getID() == cNetworkOperation::INVALID_REQUEST;
+    }
+    return false;
+}
+
+static cHttpHeader field(const char* name, const cString& value)
+{
+    cHttpHeader header;
+    header.name = cString(name);
+    header.value = value;
+    return header;
+}
+
+static cArray<cHttpHeader> one(const char* name, const cString& value)
+{
+    cArray<cHttpHeader> headers;
+    headers.append(field(name, value));
+    return headers;
+}
+
+static int extendedTest(cHttpClient& client, bool secure, const cString& host, uint16 port)
+{
+    cHttpResponse result;
+    // HEAD ends after the headers, whatever length they announce.
+    const char* const heads[] = {"/head-length", "/head-chunked", "/head-coded"};
+    for (uint i = 0; i < 3; ++i)
+    {
+        client.head(secure, host, port, heads[i], result, 4000);
+        if (result.code != cNetworkOperation::SUCCESS || result.status != 200 ||
+            result.body.getSize() || !result.headers.length())
+            return 50;
+    }
+
+    // Names the client owns, malformed names and values, and repeats.
+    const char* const owned[] = {"Host", "content-length", "TRANSFER-ENCODING", "Connection",
+                                 "Cookie", "User-Agent", "Accept-Encoding", "Accept-Language",
+                                 "Origin", "Referer", "", "X A", "X:A", "X\r\nY", "X\nY"};
+    for (uint i = 0; i < sizeof(owned) / sizeof(owned[0]); ++i)
+        if (!refusesHeaders(client, one(owned[i], "v")))
+            return 51;
+    const char* const values[] = {"a\r\nInjected: yes", "a\nInjected: yes", "a\r", "a\x01", "a\x7f"};
+    for (uint i = 0; i < sizeof(values) / sizeof(values[0]); ++i)
+        if (!refusesHeaders(client, one("X-Test", values[i])))
+            return 52;
+    if (!refusesHeaders(client, one("Content-Type", "nonsense")))
+        return 53;
+    cArray<cHttpHeader> twice = one("X-Test", "1");
+    twice.append(field("x-test", "2"));
+    if (!refusesHeaders(client, twice))
+        return 54;
+    cArray<cHttpHeader> many;
+    for (uint i = 0; i < cHttpClient::MAX_HEADERS; ++i)
+        many.append(field("X-", cString("v")));
+    for (uint i = 0; i < many.getSize(); ++i)
+        many[i].name += cString(uint32(i));
+    client.setHeaders(many);
+    many.append(field("X-Last", "v"));
+    if (!refusesHeaders(client, many))
+        return 55;
+    cString large("x");
+    while (large.length() < cHttpClient::MAX_HEADER_BYTES - 1)
+        large += large.left(t_min(large.length(), cHttpClient::MAX_HEADER_BYTES - 1 - large.length()));
+    client.setHeaders(one("X", large));
+    large += "x";
+    if (!refusesHeaders(client, one("X", large)))
+        return 56;
+
+    // A refused list leaves no earlier field behind.
+    client.setHeaders(one("X-Old", "1"));
+    refusesHeaders(client, one("Host", "evil"));
+    client.get(secure, host, port, "/no-extra", result);
+    if (result.code != cNetworkOperation::SUCCESS || result.status != 204)
+        return 57;
+
+    cArray<cHttpHeader> headers = one("Accept", "application/json");
+    headers.append(field("X-Test", "a\tb c"));
+    headers.append(field("Content-Type", "application/json; charset=UTF-8"));
+    client.setHeaders(headers);
+    client.setOriginHeader("http://page.example");
+    cBuffer bytes(512);
+    for (uint i = 0; i < bytes.getSize(); ++i)
+        bytes[i] = uint8(i);
+    client.postData(secure, host, port, "/echo-headers", bytes, "application/octet-stream", result);
+    if (result.code != cNetworkOperation::SUCCESS || result.status != 200 || !(result.body == bytes))
+        return 58;
+    client.setHeaders(cArray<cHttpHeader>());
+    client.setOriginHeader(cString());
+    client.postData(secure, host, port, "/echo-binary", bytes, "application/octet-stream", result);
+    if (result.code != cNetworkOperation::SUCCESS || result.status != 200 || !(result.body == bytes))
+        return 59;
+    client.postData(secure, host, port, "/echo-untyped", cBuffer(), cString(), result);
+    if (result.code != cNetworkOperation::SUCCESS || result.status != 200 || result.body.getSize())
+        return 60;
+    client.postData(secure, host, port, "/echo-binary", bytes, "text/plain\r\nX: y", result);
+    if (result.code != cNetworkOperation::INVALID_REQUEST)
+        return 61;
+    client.postData(secure, host, port, "/echo-binary", bytes, "octets", result);
+    if (result.code != cNetworkOperation::INVALID_REQUEST)
+        return 62;
+    client.postData(secure, host, port, "/echo-binary", cBuffer(cHttpClient::MAX_BODY + 1),
+                    "application/octet-stream", result);
+    if (result.code != cNetworkOperation::INVALID_REQUEST)
+        return 63;
+
+    // The filter allows one connection and refuses the address the next time.
+    // localhost can have an IPv6 address which the server does not use.
+    const cString literal("127.0.0.1");
+    if (!secure)
+    {
+        Quota quota(1);
+        client.setAddressFilter(&quota);
+        client.get(secure, literal, port, "/no-extra", result);
+        if (result.code != cNetworkOperation::SUCCESS || result.status != 204 || quota.asked != 1)
+            return 64;
+        client.get(secure, literal, port, "/must-not-arrive", result);
+        if (result.code != cNetworkOperation::REFUSED || result.status || quota.asked != 2)
+            return 65;
+        client.setAddressFilter(NULL);
+    }
+    return 0;
+}
+
 static bool copyFile(const char* from, const char* to)
 {
     XSTL_TRY
@@ -119,6 +265,19 @@ int main(int argc, char** argv)
     cHttpClient client(trust);
     cHttpResponse result;
     cString target(argv[3]);
+    if (target == cString("/extended-test"))
+        return extendedTest(client, argv[4][0] == '1', cString(argv[1]), port);
+    if (target == cString("/wire-test"))
+    {
+        client.get(false, cString(argv[1]), port, "/wire-get?a=1", result);
+        if (result.status != 204)
+            return 45;
+        client.setCookieHeader("a=1");
+        client.setAcceptLanguage("en");
+        client.setImageRequest(true);
+        client.post(false, cString(argv[1]), port, "/wire-post", "q=1&r=%20", result);
+        return result.status == 204 ? 0 : 46;
+    }
     if (target == cString("/post-test"))
     {
         const bool secure = argv[4][0] == '1';

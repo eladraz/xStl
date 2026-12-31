@@ -71,14 +71,68 @@ class Handler(socketserver.StreamRequestHandler):
         self.server.requests += 1
         path = request.split()[1].decode()
         headers = {}
+        raw = request
         while True:
             line = self.rfile.readline()
+            raw += line
             if line in (b"\r\n", b""):
                 break
             name, value = line.split(b":", 1)
             headers[name.strip().lower()] = value.strip()
         if headers.get(b"accept-encoding") != b"gzip, deflate":
             self.wfile.write(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
+            return
+        if path in ("/wire-get?a=1", "/wire-post"):
+            # The exact bytes which callers of get() and post() have always sent.
+            host = b"Host: localhost:" + str(self.server.server_address[1]).encode() + b"\r\n"
+            tail = b"Accept-Encoding: gzip, deflate\r\nConnection: close\r\n\r\n"
+            if path == "/wire-get?a=1":
+                expected = (b"GET /wire-get?a=1 HTTP/1.1\r\n" + host +
+                            b"User-Agent: Chevron/1.0\r\n" +
+                            b"Accept: text/html,text/plain,*/*;q=0.5\r\n" + tail)
+                ok = raw == expected
+            else:
+                expected = (b"POST /wire-post HTTP/1.1\r\n" + host +
+                            b"User-Agent: Chevron/1.0\r\nAccept: image/*,*/*;q=0.8\r\n" +
+                            b"Cookie: a=1\r\nAccept-Language: en\r\n" +
+                            b"Content-Type: application/x-www-form-urlencoded\r\n" +
+                            b"Content-Length: 9\r\n" + tail)
+                ok = raw == expected and self.rfile.read(9) == b"q=1&r=%20"
+            self.wfile.write(b"HTTP/1.1 " + (b"204 No Content" if ok else b"400 Bad Request") +
+                             b"\r\nContent-Length: 0\r\n\r\n")
+            return
+        if path.startswith("/head-"):
+            fields = {"/head-length": b"Content-Length: 5000000\r\n",
+                      "/head-chunked": b"Transfer-Encoding: chunked\r\n",
+                      "/head-coded": b"Content-Encoding: br\r\nContent-Length: 3\r\n"}[path]
+            status = b"200 OK" if request.startswith(b"HEAD ") else b"400 Bad Request"
+            self.wfile.write(b"HTTP/1.1 " + status + b"\r\n" + fields + b"\r\n")
+            return
+        if path == "/no-extra":
+            ok = b"x-old" not in headers and b"origin" not in headers
+            self.wfile.write(b"HTTP/1.1 " + (b"204 No Content" if ok else b"400 Bad Request") +
+                             b"\r\nContent-Length: 0\r\n\r\n")
+            return
+        if path.startswith("/echo-"):
+            body = self.rfile.read(int(headers[b"content-length"]))
+            if path == "/echo-headers":
+                ok = (headers.get(b"accept") == b"application/json" and
+                      headers.get(b"x-test") == b"a\tb c" and
+                      headers.get(b"origin") == b"http://page.example" and
+                      headers.get(b"content-type") == b"application/json; charset=UTF-8" and
+                      raw.lower().count(b"\r\naccept:") == 1 and
+                      raw.lower().count(b"\r\ncontent-type:") == 1)
+            elif path == "/echo-binary":
+                ok = (headers.get(b"content-type") == b"application/octet-stream" and
+                      b"origin" not in headers and b"x-test" not in headers)
+            else:
+                ok = b"content-type" not in headers and not body
+            self.wfile.write(b"HTTP/1.1 " + (b"200 OK" if ok else b"400 Bad Request") +
+                             b"\r\nContent-Length: " + str(len(body)).encode() +
+                             b"\r\n\r\n" + body)
+            return
+        if path == "/must-not-arrive":
+            self.server.unwanted += 1
             return
         if path in ("/submit?keep=1", "/empty-form", "/after-post"):
             if path == "/after-post":
@@ -133,6 +187,7 @@ def issue(directory, name, *key):
 def run(cert=None):
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler) as server:
         server.requests = 0
+        server.unwanted = 0
         names = []
         if cert:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -154,6 +209,9 @@ def run(cert=None):
             check("/", "0 200 5", verdict="trusted" if cert else "not-checked")
             if not cert:
                 check("/header-test", "")
+                check("/wire-test", "")
+            check("/extended-test", "")
+            assert server.unwanted == 0
             check("/post-test", "")
             check("/chunk", "0 200 5")
             check("/empty", "0 204 0")

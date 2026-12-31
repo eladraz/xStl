@@ -126,7 +126,8 @@ void cNetworkOperation::wait(cSocketStream& socket, bool writing)
     m_poller.remove(socket);
 }
 
-cUniquePtr<cSocketStream> cNetworkOperation::connect(const cString& host, uint16 port)
+cUniquePtr<cSocketStream> cNetworkOperation::connect(const cString& host, uint16 port,
+                                                     cAddressFilter* filter)
 {
     remaining();
     cSmartPtr<Resolution> result(new Resolution(host, port));
@@ -154,10 +155,13 @@ cUniquePtr<cSocketStream> cNetworkOperation::connect(const cString& host, uint16
     worker.wait();
     remaining();
     if (!result->addresses.getSize()) XSTL_THROW(cException, RESOLUTION);
+    bool attempted = false;
     for (uint i = 0; i < result->addresses.getSize(); ++i)
     {
         remaining();
         const cSocketStream::TcpAddress& node = result->addresses[i];
+        if (filter && !filter->allows(node)) continue;
+        attempted = true;
         cUniquePtr<cSocketStream> socket(new cSocketStream);
         XSTL_TRY
         {
@@ -169,5 +173,5 @@ cUniquePtr<cSocketStream> cNetworkOperation::connect(const cString& host, uint16
         }
         XSTL_CATCH(cSocketException&) { continue; }
     }
-    XSTL_THROW(cException, CONNECTION);
+    XSTL_THROW(cException, attempted ? CONNECTION : REFUSED);
 }

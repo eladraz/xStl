@@ -53,7 +53,7 @@
 #include "xStl/stream/networkOperation.h"
 
 /**
- * @brief Result of one cHttpClient::get() or cHttpClient::post() call.
+ * @brief Result of one cHttpClient request.
  *
  * Check code before reading status. A complete HTTP error response such
  * as 404 still has code equal to cNetworkOperation::SUCCESS. A transport
@@ -80,7 +80,15 @@ struct cHttpResponse
 };
 
 /**
- * @brief Issue HTTP/1.1 GET and form POST requests with a shared deadline per request.
+ * @brief One caller request field for cHttpClient::setHeaders().
+ */
+struct cHttpHeader
+{
+    cString name, value;
+};
+
+/**
+ * @brief Issue HTTP/1.1 GET, HEAD and POST requests with a shared deadline per request.
  *
  * Requests advertise gzip and deflate. A response may use one content
  * coding (identity, gzip or zlib-wrapped deflate). Invalid or unsupported
@@ -93,11 +101,19 @@ struct cHttpResponse
 class cHttpClient
 {
 public:
+    /// Most caller fields which setHeaders() accepts.
+    static const uint32 MAX_HEADERS = 32;
+    /// Most characters in the names and values of the caller fields together.
+    static const uint32 MAX_HEADER_BYTES = 16384;
+    /// Largest request body.
+    static const uint32 MAX_BODY = 1048576;
+
     /**
      * @brief Create a client with no custom headers and the default text preference.
      * @param store Trust policy copied for subsequent HTTPS connections.
      */
-    explicit cHttpClient(const cCertStore& store = cCertStore()) : m_imageRequest(false), m_store(store) {}
+    explicit cHttpClient(const cCertStore& store = cCertStore()) :
+        m_imageRequest(false), m_filter(NULL), m_store(store) {}
 
     /**
      * @brief Cancel the active request and wake its socket wait.
@@ -122,6 +138,37 @@ public:
      *    previous value is cleared even if validation fails.
      */
     void setAcceptLanguage(const cString& value);
+
+    /**
+     * @brief Replace the Origin request header.
+     * @param value Field value without its name, as setCookieHeader() takes it.
+     * @throws cException With INVALID_REQUEST for an invalid value.
+     */
+    void setOriginHeader(const cString& value);
+
+    /**
+     * @brief Replace the caller's own request fields.
+     *
+     * Accept and Content-Type replace the values the client would write.
+     * Every other name must differ from the fields the client controls:
+     * Host, User-Agent, Cookie, Accept-Language, Accept-Encoding, Connection,
+     * Content-Length, Transfer-Encoding, Origin and Referer.
+     *
+     * @param headers Fields with a token name and a printable ASCII value,
+     *    which may hold tabs. A name occurs once, ignoring case. Content-Type
+     *    needs a media type. An empty array removes the fields.
+     * @throws cException With INVALID_REQUEST for a forbidden, repeated or
+     *    invalid field, or past MAX_HEADERS or MAX_HEADER_BYTES. The previous
+     *    fields are cleared even if validation fails.
+     */
+    void setHeaders(const cArray<cHttpHeader>& headers);
+
+    /**
+     * @brief Set the policy over resolved addresses for later requests.
+     * @param filter Not owned; it must outlive the requests. NULL allows
+     *    every address. A request with no allowed address yields REFUSED.
+     */
+    void setAddressFilter(cAddressFilter* filter) { m_filter = filter; }
 
     /**
      * @brief Choose the Accept preference for subsequent requests.
@@ -164,13 +211,43 @@ public:
               const cString& body, cHttpResponse& response, uint32 timeoutMs = 15000,
               uint32 maxBytes = 4194304);
 
-private:
-    /// Shared framing, transport, deadline and response handling for both methods.
-    void exchange(bool secure, const cString& host, uint16 port, const cString& target,
-                  const cString* body, cHttpResponse& response, uint32 timeoutMs, uint32 maxBytes);
+    /**
+     * @brief Request the status and headers of one resource.
+     *
+     * Parameters are those of get(). The response body stays empty, whatever
+     * length the headers announce.
+     */
+    void head(bool secure, const cString& host, uint16 port, const cString& target,
+              cHttpResponse& response, uint32 timeoutMs = 15000);
 
-    cString m_cookieHeader, m_acceptLanguage;
+    /**
+     * @brief Submit bytes without following redirects.
+     *
+     * @param body Any bytes up to MAX_BODY, sent unchanged.
+     * @param contentType Media type of the body, or empty to send no
+     *    Content-Type. A Content-Type field from setHeaders() replaces it.
+     * Other parameters are those of post().
+     */
+    void postData(bool secure, const cString& host, uint16 port, const cString& target,
+                  const cBuffer& body, const cString& contentType, cHttpResponse& response,
+                  uint32 timeoutMs = 15000, uint32 maxBytes = 4194304);
+
+private:
+    enum Method { METHOD_GET, METHOD_HEAD, METHOD_POST };
+
+    /// Build the request line and fields. length is used only by POST.
+    cString request(Method method, bool secure, const cString& host, uint16 port,
+                    const cString& target, const cString& contentType, uint32 length) const;
+
+    /// Shared framing, transport, deadline and response handling for all methods.
+    void exchange(Method method, bool secure, const cString& host, uint16 port,
+                  const cString& target, const cBuffer& body, const cString& contentType,
+                  cHttpResponse& response, uint32 timeoutMs, uint32 maxBytes);
+
+    cString m_cookieHeader, m_acceptLanguage, m_origin;
+    cArray<cHttpHeader> m_headers;
     bool m_imageRequest;
+    cAddressFilter* m_filter;
     cCertStore m_store;
     cNetworkOperation m_operation;
 };

@@ -143,6 +143,18 @@ already encoded ASCII, such as `q=a+b&item=%2B`. Empty forms are valid.
 The client sets the content type and byte length, uses the same deadline
 and response limits as GET, and leaves redirects to the caller.
 
+`head()` requests the status and headers only. `postData()` sends up to
+1 MiB of any bytes with a media type which the caller names, or none.
+`setHeaders()` adds up to 32 caller fields of 16384 characters together.
+Accept and Content-Type replace the client's values. The fields which the
+client controls, such as Host, Cookie, Origin and Content-Length, are
+refused, as are repeated names and control characters.
+
+A `cAddressFilter` set with `setAddressFilter()` sees each resolved address
+just before the client connects to that address. No second lookup happens,
+so a changing DNS answer cannot pass the filter. A request with no allowed
+address ends with REFUSED.
+
 The TLS tests belong to the library build. They use temporary certificates
 and loopback sockets, including repeated connections with RSA and EC keys.
 The regular and TLS builds share the same output directory. When linking the
