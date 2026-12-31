@@ -200,6 +200,29 @@ public:
      */
     static int32 sendToThread(int32 tid, int32 signo);
 #endif
+
+    /**
+     * @brief Send a signal to a thread of this process by its pthread handle
+     *    (pthread_kill). Available on Linux and macOS.
+     *
+     * @details This is not a liveness test. The handle must be that of a
+     *    thread that has not been joined or detached. A thread that has exited
+     *    but is not yet joined still has its handle: on Linux the call then
+     *    returns 0 and the signal is dropped, and on macOS it may return
+     *    -ESRCH. That result is platform dependent, so the caller must not rely
+     *    on it. A handle whose thread has been joined or detached is undefined:
+     *    the caller serialises the call against the join or detach of the
+     *    target, for example under the lock that owns the handle. -ENOTSUP is
+     *    not a documented result of pthread_kill on either platform and is not
+     *    returned here.
+     *
+     * @param handle The pthread_t of the target, carried as an integer.
+     * @param signo The signal, or 0 to only check the thread.
+     *
+     * @return 0, -ESRCH when no thread has the handle (or, on macOS, an exited
+     *    one), or -EINVAL for a signal number the platform does not have.
+     */
+    static int32 sendToThreadHandle(uint64 handle, int32 signo);
 };
 
 #endif // XSTL_LINUX
