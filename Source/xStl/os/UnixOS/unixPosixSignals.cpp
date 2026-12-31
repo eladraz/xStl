@@ -332,4 +332,10 @@ int32 cPosixSignals::sendToThread(int32 tid, int32 signo)
 
 #endif // __linux__
 
+int32 cPosixSignals::sendToThreadHandle(uint64 handle, int32 signo)
+{
+    int rc = pthread_kill((pthread_t)(uintptr_t)handle, signo);
+    return (rc == 0) ? 0 : -rc;
+}
+
 #endif // XSTL_LINUX
