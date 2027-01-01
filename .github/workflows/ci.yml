@@ -70,6 +70,90 @@ jobs:
           cmake -S . -B build -A x64
           cmake --build build --config Release -j 4
 
+  # Windows on ARM64. The solution (xStl.sln) has only the Win32 and x64
+  # platforms, so this job builds with CMake, which selects ARM64 by -A.
+  cmake-windows-arm64:
+    name: CMake windows-11-arm ${{ matrix.build_type }}
+    runs-on: windows-11-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        build_type: [Debug, Release]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build library
+        run: |
+          cmake -S . -B build -A ARM64
+          cmake --build build --config ${{ matrix.build_type }} -j 4
+
+      - name: Build tests
+        run: |
+          cmake -S tests -B tests/build -A ARM64
+          cmake --build tests/build --config ${{ matrix.build_type }} -j 4
+
+      - name: Run tests
+        shell: pwsh
+        working-directory: tests
+        run: |
+          $exe = Get-ChildItem -Recurse -Filter xstl_tests.exe -Path out | Select-Object -First 1
+          if (-not $exe) { throw "xstl_tests.exe not found" }
+          & $exe.FullName 2>&1 | Tee-Object -Variable testOutput | Out-Host
+          $code = $LASTEXITCODE
+          if ($code -ne 0) { exit $code }
+          # The fault catcher tests print this line only when they ran
+          if (-not ($testOutput | Select-String -SimpleMatch 'faultCatcher windows tests: ran')) {
+            throw "the fault catcher tests did not run"
+          }
+
+  # riscv64 has no hosted runner, so the library and the tests are cross
+  # compiled here and run under QEMU user mode. The fault catcher and the
+  # POSIX signal tests are checked by name in the log.
+  riscv64-qemu:
+    name: riscv64 QEMU ${{ matrix.build_type }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        build_type: [Debug, Release]
+    env:
+      CROSS_SYSROOT: /usr/riscv64-linux-gnu
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install the cross compiler and QEMU
+        run: sudo apt-get update && sudo apt-get install -y g++-riscv64-linux-gnu qemu-user
+
+      - name: Build library
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
+            -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=riscv64 \
+            -DCMAKE_C_COMPILER=riscv64-linux-gnu-gcc -DCMAKE_CXX_COMPILER=riscv64-linux-gnu-g++
+          cmake --build build -j 4
+
+      - name: Build tests
+        run: |
+          cmake -S tests -B tests/build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
+            -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=riscv64 \
+            -DCMAKE_C_COMPILER=riscv64-linux-gnu-gcc -DCMAKE_CXX_COMPILER=riscv64-linux-gnu-g++
+          cmake --build tests/build -j 4
+
+      # QEMU user mode runs the guest's own C library and signal delivery, so
+      # the fault catcher sees guest faults as riscv64 signals
+      - name: Run tests under QEMU
+        working-directory: tests
+        run: |
+          set -o pipefail
+          QEMU_LD_PREFIX="$CROSS_SYSROOT" timeout 2400 \
+            qemu-riscv64 -L "$CROSS_SYSROOT" ./out/bin/xstl_tests 2>&1 | tee test.log
+
+      - name: Check the fault catcher and POSIX signal tests ran
+        working-directory: tests
+        run: |
+          grep -E "test_faultCatcher\.cpp\.\.\. OK!" test.log
+          grep -E "test_posixSignals\.cpp\.\.\. OK!" test.log
+
   tls:
     name: TLS and HTTP client ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -143,8 +227,13 @@ jobs:
         run: |
           $exe = Get-ChildItem -Recurse -Filter xStlTests.exe -Path out | Select-Object -First 1
           if (-not $exe) { throw "xStlTests.exe not found" }
-          & $exe.FullName
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $exe.FullName 2>&1 | Tee-Object -Variable testOutput | Out-Host
+          $code = $LASTEXITCODE
+          if ($code -ne 0) { exit $code }
+          # The fault catcher tests print this line only when they ran
+          if (-not ($testOutput | Select-String -SimpleMatch 'faultCatcher windows tests: ran')) {
+            throw "the fault catcher tests did not run"
+          }
 
   coverity:
     name: Coverity Scan
