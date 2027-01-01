@@ -264,6 +264,18 @@ public:
         cAtomic::store(&g_countedRuns, 0u);
         for (uint32 i = 0; i < ROUNDS; i++)
         {
+            // A thread keeps its stack until it exits. Without a bound, the
+            // rounds pile up faster than the threads exit, and on Win32 (2 GB
+            // of address space, 1 MB per stack) CreateThread fails. Every 32
+            // starts, wait for the earlier threads to finish.
+            if (i % 32 == 0)
+            {
+                for (int j = 0; j < 5000 &&
+                     cAtomic::load(&g_countedRuns) < i; j++)
+                {
+                    cOS::sleepMillisecond(1);
+                }
+            }
             cThread* thread = new cThread();
             TESTS_ASSERT(thread->tryExecute(countRoutine, NULL, 0) == 0);
             thread->detach();
