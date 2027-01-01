@@ -59,6 +59,7 @@
 #include <string.h>
 #if defined(__linux__)
     #include <stdio.h>
+    #include <stdlib.h>
 #endif
 
 #include "xStl/types.h"
@@ -213,11 +214,15 @@ public:
         return false;
     }
 
+    // The number of isa entries compared by checkIsa in this run
+    uint m_isaCompared;
+
     // Compare one feature with the extension of the same name in the isa line
     void checkIsa(const char* isa, const char* name, PF::Feature feature)
     {
         bool expected = isaHas(isa, name);
         bool actual = PF::isSupported(feature);
+        m_isaCompared++;
         if (expected != actual)
         {
             cout << "cProcessorFeatures disagrees with the /proc/cpuinfo isa extension '" << name << "'" << endl;
@@ -229,6 +234,8 @@ public:
     // The architecture of the build is the host architecture
     void test_architecture()
     {
+        if (PF::getArchitecture() != PF_TEST_EXPECTED_ARCH)
+            cout << "host architecture " << (int)PF::getArchitecture() << " is not the build's" << endl;
         TESTS_ASSERT_EQUAL(PF::getArchitecture(), PF_TEST_EXPECTED_ARCH);
     }
 
@@ -345,7 +352,17 @@ public:
     void test_vectorLengths()
     {
         uint sveBytes = PF::getArm64SveVectorBytes();
+        // A length is only reported with SVE
+        if (sveBytes != 0 && !PF::isSupported(PF::ARM64_SVE))
+            cout << "SVE vector length " << sveBytes << " is reported without ARM64_SVE" << endl;
+        TESTS_ASSERT(sveBytes == 0 || PF::isSupported(PF::ARM64_SVE));
+#if !defined(_WIN32)
+        // Linux reads the length from the kernel, so SVE comes with a length. The
+        // Windows API has no length: SVE is reported with 0 there (not known).
+        if (PF::isSupported(PF::ARM64_SVE) && sveBytes == 0)
+            cout << "ARM64_SVE is reported without a vector length" << endl;
         TESTS_ASSERT_EQUAL(PF::isSupported(PF::ARM64_SVE), sveBytes != 0);
+#endif
         if (sveBytes != 0)
         {
             TESTS_ASSERT(sveBytes >= 16);
@@ -353,6 +370,8 @@ public:
         }
 
         uint vectorBytes = PF::getRiscvVectorBytes();
+        if (PF::isSupported(PF::RISCV_V) != (vectorBytes != 0))
+            cout << "RISCV_V and its vector length disagree: " << vectorBytes << " bytes" << endl;
         TESTS_ASSERT_EQUAL(PF::isSupported(PF::RISCV_V), vectorBytes != 0);
         if (vectorBytes != 0)
         {
@@ -441,6 +460,7 @@ public:
         checkCpuinfoFlag(line, "syscall", PF::X86_SCE);
         checkCpuinfoFlag(line, "lahf_lm", PF::X86_LAHF_SAHF);
 #elif defined(__linux__) && defined(__riscv) && (__riscv_xlen == 64)
+        m_isaCompared = 0;
         FILE* f = fopen("/proc/cpuinfo", "r");
         if (f == NULL)
         {
@@ -471,6 +491,16 @@ public:
         checkIsa(isa, "d", PF::RISCV_D);
         checkIsa(isa, "c", PF::RISCV_C);
         checkIsa(isa, "v", PF::RISCV_V);
+        // Under QEMU user mode the isa line is the CPU model of QEMU, not the
+        // kernel's word: QEMU lists zbc there, while its riscv_hwprobe does not
+        // report it (the single letters above agree). The CI job sets
+        // QEMU_LD_PREFIX for qemu-user, which no real host sets, so the named
+        // extensions are compared on every real riscv64 host.
+        if (getenv("QEMU_LD_PREFIX") != NULL)
+        {
+            cout << "SKIP: named isa extensions are not compared under QEMU user mode" << endl;
+            return;
+        }
         checkIsa(isa, "zba", PF::RISCV_ZBA);
         checkIsa(isa, "zbb", PF::RISCV_ZBB);
         checkIsa(isa, "zbc", PF::RISCV_ZBC);
@@ -480,6 +510,7 @@ public:
         checkIsa(isa, "zfhmin", PF::RISCV_ZFHMIN);
         checkIsa(isa, "zfa", PF::RISCV_ZFA);
         checkIsa(isa, "zacas", PF::RISCV_ZACAS);
+        cout << "isa line: " << m_isaCompared << " entries compared" << endl;
 #else
         cout << "SKIP: /proc/cpuinfo cross-check needs Linux on x86 or riscv64" << endl;
 #endif
@@ -619,6 +650,9 @@ public:
             }
             PF::ProfileSupport expected = missing ? PF::PROFILE_NO :
                 (unknown ? PF::PROFILE_UNKNOWN : PF::PROFILE_YES);
+            if (support != expected)
+                cout << "profile " << PF::profileName(profile) << ": " << supportName(support)
+                     << ", the requirements give " << supportName(expected) << endl;
             TESTS_ASSERT_EQUAL(support, expected);
 
             for (uint j = 0; j < i; j++)
@@ -672,6 +706,12 @@ public:
                 else if (!PF::isSupported(feature))
                     missing = true;
             }
+            if (!missing && unknown && PF::supports(profile) != PF::PROFILE_UNKNOWN)
+                cout << "profile " << PF::profileName(profile) << " has an unknown requirement but is "
+                     << supportName(PF::supports(profile)) << endl;
+            if (!missing && !unknown && PF::supports(profile) != PF::PROFILE_YES)
+                cout << "profile " << PF::profileName(profile) << " has all requirements but is "
+                     << supportName(PF::supports(profile)) << endl;
             if (!missing && unknown)
                 TESTS_ASSERT_EQUAL(PF::supports(profile), PF::PROFILE_UNKNOWN);
             if (!missing && !unknown)
@@ -699,6 +739,9 @@ public:
 
         PF::Profile actual = PF::RVA20U64;
         bool got = getBest(actual);
+        if (got != found)
+            cout << "best profile of architecture " << (int)architecture << ": found " << found
+                 << ", the helper returned " << got << endl;
         TESTS_ASSERT_EQUAL(got, found);
         if (found)
         {
