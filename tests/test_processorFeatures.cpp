@@ -249,6 +249,8 @@ public:
     // The architecture of the build is the host architecture
     void test_architecture()
     {
+        if (PF::getArchitecture() != PF_TEST_EXPECTED_ARCH)
+            cout << "host architecture " << (int)PF::getArchitecture() << " is not the build's" << endl;
         TESTS_ASSERT_EQUAL(PF::getArchitecture(), PF_TEST_EXPECTED_ARCH);
     }
 
@@ -365,7 +367,17 @@ public:
     void test_vectorLengths()
     {
         uint sveBytes = PF::getArm64SveVectorBytes();
+        // A length is only reported with SVE
+        if (sveBytes != 0 && !PF::isSupported(PF::ARM64_SVE))
+            cout << "SVE vector length " << sveBytes << " is reported without ARM64_SVE" << endl;
+        TESTS_ASSERT(sveBytes == 0 || PF::isSupported(PF::ARM64_SVE));
+#if !defined(_WIN32)
+        // Linux reads the length from the kernel, so SVE comes with a length. The
+        // Windows API has no length: SVE is reported with 0, which means unknown.
+        if (PF::isSupported(PF::ARM64_SVE) && sveBytes == 0)
+            cout << "ARM64_SVE is reported without a vector length" << endl;
         TESTS_ASSERT_EQUAL(PF::isSupported(PF::ARM64_SVE), sveBytes != 0);
+#endif
         if (sveBytes != 0)
         {
             TESTS_ASSERT(sveBytes >= 16);
@@ -653,6 +665,9 @@ public:
             }
             PF::ProfileSupport expected = missing ? PF::PROFILE_NO :
                 (unknown ? PF::PROFILE_UNKNOWN : PF::PROFILE_YES);
+            if (support != expected)
+                cout << "profile " << PF::profileName(profile) << ": " << supportName(support)
+                     << ", the requirements give " << supportName(expected) << endl;
             TESTS_ASSERT_EQUAL(support, expected);
 
             for (uint j = 0; j < i; j++)
@@ -733,6 +748,9 @@ public:
 
         PF::Profile actual = PF::RVA20U64;
         bool got = getBest(actual);
+        if (got != found)
+            cout << "best profile of architecture " << (int)architecture << ": found " << found
+                 << ", the helper returned " << got << endl;
         TESTS_ASSERT_EQUAL(got, found);
         if (found)
         {
