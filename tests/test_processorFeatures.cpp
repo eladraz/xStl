@@ -59,6 +59,8 @@
 #include <string.h>
 #if defined(__linux__)
     #include <stdio.h>
+    #include <sys/syscall.h>
+    #include <unistd.h>
 #endif
 
 #include "xStl/types.h"
@@ -146,6 +148,30 @@ static const char* archName(PF::Architecture architecture)
     }
 }
 
+#if defined(__linux__) && defined(__riscv) && (__riscv_xlen == 64)
+// The bit of a named extension in riscv_hwprobe key IMA_EXT_0 (asm/hwprobe.h).
+// The kernel answers this query from the same extension bits as the
+// isa line, and QEMU user mode answers it from its own CPU model.
+struct sHwprobeExtension
+{
+    const char* name;
+    PF::Feature feature;
+    uint64 bit;
+};
+static const sHwprobeExtension g_hwprobeExtensions[] = {
+    { "zba", PF::RISCV_ZBA, 1ULL << 3 },
+    { "zbb", PF::RISCV_ZBB, 1ULL << 4 },
+    { "zbs", PF::RISCV_ZBS, 1ULL << 5 },
+    { "zbc", PF::RISCV_ZBC, 1ULL << 7 },
+    { "zfh", PF::RISCV_ZFH, 1ULL << 27 },
+    { "zfhmin", PF::RISCV_ZFHMIN, 1ULL << 28 },
+    { "zfa", PF::RISCV_ZFA, 1ULL << 32 },
+    { "zacas", PF::RISCV_ZACAS, 1ULL << 34 },
+    { "zicond", PF::RISCV_ZICOND, 1ULL << 35 }
+};
+
+#endif
+
 class cTestProcessorFeatures : public cTestObject {
 public:
 #if defined(__linux__) && (defined(__i386__) || defined(__x86_64__))
@@ -179,50 +205,44 @@ public:
     }
 #endif
 #if defined(__linux__) && defined(__riscv) && (__riscv_xlen == 64)
-    // The extensions of the "isa" line of /proc/cpuinfo: the single letters
-    // of the first token and the underscore separated names after it. The
-    // line is lower case, for example rv64imafdch_zicsr_zba_zbb
-    static bool isaHas(const char* isa, const char* name)
+    // The single letters of the "isa" line of /proc/cpuinfo, for example
+    // rv64imafdc_zicsr: a letter is a letter of the first token after "rv64"
+    static bool isaHasLetter(const char* isa, char letter)
     {
-        size_t length = strlen(name);
         const char* p = isa;
-        // Skip the "rv64" prefix
         if (strncmp(p, "rv64", 4) == 0)
             p += 4;
-        // A single letter extension is a letter of the first token
-        if (length == 1)
-        {
-            for (; *p != '\0' && *p != '_' && *p != '\n' && *p != '\r'; p++)
-                if (*p == name[0])
-                    return true;
-            return false;
-        }
-        // A named extension is a whole token between underscores
-        while (*p != '\0')
-        {
-            while (*p == '_')
-                p++;
-            const char* start = p;
-            while (*p != '\0' && *p != '_' && *p != '\n' && *p != '\r')
-                p++;
-            if ((size_t)(p - start) == length && strncmp(start, name, length) == 0)
+        for (; *p != '\0' && *p != '_' && *p != '\n' && *p != '\r'; p++)
+            if (*p == letter)
                 return true;
-            if (*p == '\n' || *p == '\r')
-                break;
-        }
         return false;
     }
 
-    // Compare one feature with the extension of the same name in the isa line
-    void checkIsa(const char* isa, const char* name, PF::Feature feature)
+    // Compare one letter with the "isa" line. The kernel writes the line from
+    // the same bits as AT_HWCAP, which cProcessorFeatures reads.
+    void checkIsaLetter(const char* isa, char letter, PF::Feature feature)
     {
-        bool expected = isaHas(isa, name);
+        bool expected = isaHasLetter(isa, letter);
         bool actual = PF::isSupported(feature);
         if (expected != actual)
-        {
-            cout << "cProcessorFeatures disagrees with the /proc/cpuinfo isa extension '" << name << "'" << endl;
-        }
+            cout << "cProcessorFeatures disagrees with the /proc/cpuinfo isa letter '" << letter << "'" << endl;
         TESTS_ASSERT_EQUAL(actual, expected);
+    }
+
+    // Reads riscv_hwprobe key IMA_EXT_0 for all online CPUs. False when the
+    // kernel does not have the call or does not answer the key.
+    static bool readHwprobeIma0(uint64* value)
+    {
+        struct
+        {
+            long long key;
+            unsigned long long value;
+        } pair = { 4, 0 };
+        long result = syscall(258, &pair, 1UL, 0UL, (void*)NULL, 0UL);
+        if (result != 0 || pair.key != 4)
+            return false;
+        *value = pair.value;
+        return true;
     }
 #endif
 
@@ -464,22 +484,36 @@ public:
         isa++;
         while (*isa == ' ' || *isa == '\t')
             isa++;
-        checkIsa(isa, "i", PF::RISCV_I);
-        checkIsa(isa, "m", PF::RISCV_M);
-        checkIsa(isa, "a", PF::RISCV_A);
-        checkIsa(isa, "f", PF::RISCV_F);
-        checkIsa(isa, "d", PF::RISCV_D);
-        checkIsa(isa, "c", PF::RISCV_C);
-        checkIsa(isa, "v", PF::RISCV_V);
-        checkIsa(isa, "zba", PF::RISCV_ZBA);
-        checkIsa(isa, "zbb", PF::RISCV_ZBB);
-        checkIsa(isa, "zbc", PF::RISCV_ZBC);
-        checkIsa(isa, "zbs", PF::RISCV_ZBS);
-        checkIsa(isa, "zicond", PF::RISCV_ZICOND);
-        checkIsa(isa, "zfh", PF::RISCV_ZFH);
-        checkIsa(isa, "zfhmin", PF::RISCV_ZFHMIN);
-        checkIsa(isa, "zfa", PF::RISCV_ZFA);
-        checkIsa(isa, "zacas", PF::RISCV_ZACAS);
+        checkIsaLetter(isa, 'i', PF::RISCV_I);
+        checkIsaLetter(isa, 'm', PF::RISCV_M);
+        checkIsaLetter(isa, 'a', PF::RISCV_A);
+        checkIsaLetter(isa, 'f', PF::RISCV_F);
+        checkIsaLetter(isa, 'd', PF::RISCV_D);
+        checkIsaLetter(isa, 'c', PF::RISCV_C);
+        checkIsaLetter(isa, 'v', PF::RISCV_V);
+
+        // The named extensions are compared with the kernel's riscv_hwprobe
+        // bits, not with the isa line: QEMU user mode writes /proc/cpuinfo from
+        // its own CPU model (which lists zbc) and its hwprobe does not report zbc.
+        // On a real kernel the two agree, and the library must match the bits.
+        uint64 ima = 0;
+        if (!readHwprobeIma0(&ima))
+        {
+            cout << "SKIP: riscv_hwprobe is not available, named extensions are not compared" << endl;
+            return;
+        }
+        uint count = 0;
+        for (uint i = 0; i < sizeof(g_hwprobeExtensions) / sizeof(g_hwprobeExtensions[0]); i++)
+        {
+            const sHwprobeExtension& ext = g_hwprobeExtensions[i];
+            bool expected = (ima & ext.bit) != 0;
+            bool actual = PF::isSupported(ext.feature);
+            if (expected != actual)
+                cout << "cProcessorFeatures disagrees with riscv_hwprobe for '" << ext.name << "'" << endl;
+            TESTS_ASSERT_EQUAL(actual, expected);
+            count++;
+        }
+        cout << "riscv_hwprobe: " << count << " named extensions compared" << endl;
 #else
         cout << "SKIP: /proc/cpuinfo cross-check needs Linux on x86 or riscv64" << endl;
 #endif
