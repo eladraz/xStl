@@ -180,6 +180,7 @@
     <ClCompile Include="$(XSTL_PATH)\tests\test_counter.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_endian.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_filename.cpp" />
+    <ClCompile Include="$(XSTL_PATH)\tests\test_files.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_hash.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_hmac_md5.cpp" />
     <ClCompile Include="$(XSTL_PATH)\tests\test_hmac_sha1.cpp" />

@@ -289,6 +289,7 @@
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\data\string.cpp" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\data\wildcardMatcher.cpp" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\filename.cpp" />
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\files.cpp" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\fragmentsDescriptor.cpp" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\lock.cpp" />
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\lockable.cpp" />
@@ -558,6 +559,7 @@
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\poller.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\fileException.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\filename.h" />
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\files.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\fragmentsDescriptor.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\lock.h" />
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\lockable.h" />

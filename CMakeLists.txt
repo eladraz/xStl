@@ -108,6 +108,7 @@ list(APPEND XSTL_LIB_FILES
 
 list(APPEND XSTL_LIB_FILES
 	Source/xStl/os/filename.cpp
+	Source/xStl/os/files.cpp
 	Source/xStl/os/dynamicLibrary.cpp
 	Source/xStl/os/lockable.cpp
 	Source/xStl/os/osrand.cpp

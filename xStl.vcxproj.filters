@@ -138,6 +138,9 @@
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\filename.cpp">
       <Filter>Source Files\os</Filter>
     </ClCompile>
+    <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\files.cpp">
+      <Filter>Source Files\os</Filter>
+    </ClCompile>
     <ClCompile Include="$(XSTL_PATH)\Source\xStl\os\fragmentsDescriptor.cpp">
       <Filter>Source Files\os</Filter>
     </ClCompile>
@@ -593,6 +596,9 @@
       <Filter>Header Files\os.h</Filter>
     </ClInclude>
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\filename.h">
+      <Filter>Header Files\os.h</Filter>
+    </ClInclude>
+    <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\files.h">
       <Filter>Header Files\os.h</Filter>
     </ClInclude>
     <ClInclude Include="$(XSTL_PATH)\Include\xStl\os\fragmentsDescriptor.h">
